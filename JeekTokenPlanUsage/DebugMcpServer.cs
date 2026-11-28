@@ -460,6 +460,7 @@ internal static class DebugMcpServer
         bool controlsOk = false;
         bool interactionOk = false;
         bool validationOk = false;
+        double switchProvidersMs = -1;
         try
         {
             SystemTheme.Apply("dark");
@@ -468,6 +469,12 @@ internal static class DebugMcpServer
                 using Bitmap darkBmp = darkForm.RenderToBitmap();
                 width = darkBmp.Width;
                 height = darkBmp.Height;
+                Application.DoEvents(); // let OnShown's BeginInvoke warm inactive handles
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                darkForm.SelectPage(SettingsForm.ProvidersPageId);
+                sw.Stop();
+                switchProvidersMs = sw.Elapsed.TotalMilliseconds;
+                darkForm.SelectPage(SettingsForm.GeneralPageId);
                 SavePages(darkForm, "dark");
 
                 var navGeneral = FindNamedChild(darkForm, "Nav_general") as Control;
@@ -645,6 +652,7 @@ internal static class DebugMcpServer
             ["controlsOk"] = controlsOk,
             ["interactionOk"] = interactionOk,
             ["validationOk"] = validationOk,
+            ["switchProvidersMs"] = Math.Round(switchProvidersMs, 2),
             ["width"] = width,
             ["height"] = height,
             ["screenshots"] = screenshots,

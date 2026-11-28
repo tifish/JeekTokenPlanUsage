@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using JeekTokenPlanUsage.Resources;
 
 namespace JeekTokenPlanUsage;
@@ -79,6 +80,95 @@ internal sealed class SettingsForm : Form
         string ProviderId,
         CheckBox EnableBox,
         IReadOnlyList<IconControl> Icons);
+
+    private const int WM_SETREDRAW = 0x000B;
+    private const uint RDW_INVALIDATE = 0x0001;
+    private const uint RDW_ERASE = 0x0004;
+    private const uint RDW_ALLCHILDREN = 0x0080;
+    private const uint RDW_UPDATENOW = 0x0100;
+    private const uint RDW_FRAME = 0x0400;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+    private sealed class BufferedPanel : Panel
+    {
+        public BufferedPanel() => DoubleBuffered = true;
+    }
+
+    private sealed class SwatchEntry
+    {
+        public required CheckBox CheckBox { get; init; }
+        public required Bitmap ActiveSwatch { get; init; }
+        public required Bitmap DimmedSwatch { get; init; }
+        public required int SwatchPx { get; init; }
+        public required int GapPx { get; init; }
+    }
+
+    /// Double-buffered TableLayoutPanel that paints per-icon color swatches
+    /// directly beside each CheckBox, avoiding 22 extra FlowLayoutPanel and
+    /// PictureBox child HWNDs on the Providers & icons page.
+    private sealed class SwatchGridPanel : TableLayoutPanel
+    {
+        private readonly List<SwatchEntry> _entries = new();
+
+        public SwatchGridPanel() => DoubleBuffered = true;
+
+        public void AddSwatch(SwatchEntry entry) => _entries.Add(entry);
+
+        private Rectangle SwatchBounds(SwatchEntry entry)
+        {
+            int x = entry.CheckBox.Left - entry.GapPx - entry.SwatchPx;
+            int y = entry.CheckBox.Top + (entry.CheckBox.Height - entry.SwatchPx) / 2;
+            return new Rectangle(x, y, entry.SwatchPx, entry.SwatchPx);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            foreach (SwatchEntry entry in _entries)
+            {
+                if (!entry.CheckBox.Visible)
+                    continue;
+                Bitmap bmp = entry.CheckBox.Enabled ? entry.ActiveSwatch : entry.DimmedSwatch;
+                Rectangle rect = SwatchBounds(entry);
+                e.Graphics.DrawImageUnscaled(bmp, rect.X, rect.Y);
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool overEnabledSwatch = false;
+            foreach (SwatchEntry entry in _entries)
+            {
+                if (entry.CheckBox.Enabled && SwatchBounds(entry).Contains(e.Location))
+                {
+                    overEnabledSwatch = true;
+                    break;
+                }
+            }
+            Cursor = overEnabledSwatch ? Cursors.Hand : Cursors.Default;
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button != MouseButtons.Left)
+                return;
+            foreach (SwatchEntry entry in _entries)
+            {
+                if (entry.CheckBox.Enabled && SwatchBounds(entry).Contains(e.Location))
+                {
+                    entry.CheckBox.Checked = !entry.CheckBox.Checked;
+                    return;
+                }
+            }
+        }
+    }
 
     private sealed record NavEntry(string Id, NavItemControl Button, Panel Page);
 
@@ -334,7 +424,7 @@ internal sealed class SettingsForm : Form
         };
         _dividers.Add(sidebarDivider);
 
-        _contentHost = new Panel
+        _contentHost = new BufferedPanel
         {
             Name = "ContentHost",
             Dock = DockStyle.Fill,
@@ -440,17 +530,82 @@ internal sealed class SettingsForm : Form
         NotifyThemeChanged();
     }
 
+    private bool _handlesWarmed;
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (_handlesWarmed || IsDisposed)
+            return;
+        _handlesWarmed = true;
+        // Pre-create child HWNDs for inactive pages right after the first paint
+        // so switching to Providers & icons or Network & storage never stalls on
+        // deferred CreateWindowEx / dark-mode theme initialization.
+        BeginInvoke(WarmInactivePageHandles);
+    }
+
+    private void WarmInactivePageHandles()
+    {
+        if (IsDisposed || !IsHandleCreated)
+            return;
+        foreach (NavEntry entry in _navEntries)
+        {
+            if (entry.Page.Visible)
+                continue;
+            ForceCreateHandles(entry.Page);
+        }
+    }
+
+    private static void ForceCreateHandles(Control control)
+    {
+        if (!control.IsHandleCreated)
+            _ = control.Handle;
+        foreach (Control child in control.Controls)
+            ForceCreateHandles(child);
+    }
+
     public void SelectPage(string pageId)
     {
         string target = pageId.Trim().ToLowerInvariant();
         if (_navEntries.All(e => !string.Equals(e.Id, target, StringComparison.Ordinal)))
             target = GeneralPageId;
 
+        bool alreadyShown = string.Equals(_activePage, target, StringComparison.Ordinal)
+            && _navEntries.Any(e => string.Equals(e.Id, target, StringComparison.Ordinal) && e.Page.Visible);
+        if (alreadyShown)
+            return;
+
         _activePage = target;
-        foreach (NavEntry entry in _navEntries)
-            entry.Page.Visible = string.Equals(entry.Id, target, StringComparison.Ordinal);
+        bool freezeRedraw = _contentHost.IsHandleCreated && Visible;
+        if (freezeRedraw)
+            SendMessage(_contentHost.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+
+        _contentHost.SuspendLayout();
+        try
+        {
+            foreach (NavEntry entry in _navEntries)
+            {
+                bool shouldShow = string.Equals(entry.Id, target, StringComparison.Ordinal);
+                if (entry.Page.Visible != shouldShow)
+                    entry.Page.Visible = shouldShow;
+            }
+        }
+        finally
+        {
+            _contentHost.ResumeLayout(true);
+        }
 
         ApplyNavColors();
+
+        if (freezeRedraw)
+        {
+            SendMessage(_contentHost.Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+            RedrawWindow(
+                _contentHost.Handle,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        }
     }
 
     public void NotifyThemeChanged()
@@ -682,7 +837,7 @@ internal sealed class SettingsForm : Form
 
         AddPageHeader(layout, 0, Strings.DisplaySettings_Title, Strings.DisplaySettings_Description);
 
-        var grid = new TableLayoutPanel
+        var grid = new SwatchGridPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -719,6 +874,7 @@ internal sealed class SettingsForm : Form
         grid.SetColumnSpan(headerDivider, 3);
 
         int swatchPx = Math.Max(14, Sc(16));
+        int swatchGap = Sc(5);
         int rowIndex = 2;
         foreach (ProviderRowConfig row in rows)
         {
@@ -735,7 +891,6 @@ internal sealed class SettingsForm : Form
             grid.Controls.Add(enableBox, 0, rowIndex);
 
             var iconControls = new List<IconControl>(row.Icons.Count);
-            var enableSetters = new List<Action<bool>>(row.Icons.Count);
 
             int subRows = Math.Max(1, (row.Icons.Count + 1) / 2);
             for (int i = 0; i < row.Icons.Count; i++)
@@ -745,28 +900,46 @@ internal sealed class SettingsForm : Form
                 int subRow = rowIndex + (i / 2);
                 bool isLastSubRow = (i / 2) == subRows - 1;
                 Padding cellMargin = new(
-                    0,
-                    Sc(3),
+                    swatchPx + swatchGap,
+                    Sc(4),
                     col == 1 ? Sc(18) : 0,
-                    isLastSubRow ? Sc(7) : Sc(3));
+                    isLastSubRow ? Sc(8) : Sc(4));
 
-                (Control cell, CheckBox box, Action<bool> setEnabled) = CreateIconOptionCell(
-                    $"Icon_{row.ProviderId}_{option.Id}",
-                    option,
-                    swatchPx,
-                    cellMargin);
-                setEnabled(row.Enabled);
+                Bitmap activeSwatch = RenderSwatch(option.FrameColor, swatchPx, dimmed: false);
+                Bitmap dimmedSwatch = RenderSwatch(option.FrameColor, swatchPx, dimmed: true);
+                _swatches.Add(activeSwatch);
+                _swatches.Add(dimmedSwatch);
 
-                grid.Controls.Add(cell, col, subRow);
+                var box = new CheckBox
+                {
+                    Name = $"Icon_{row.ProviderId}_{option.Id}",
+                    Text = option.Label,
+                    Checked = option.Checked,
+                    Enabled = row.Enabled,
+                    UseMnemonic = false,
+                    AutoSize = true,
+                    Anchor = AnchorStyles.Left,
+                    Margin = cellMargin,
+                };
+
+                grid.Controls.Add(box, col, subRow);
+                grid.AddSwatch(new SwatchEntry
+                {
+                    CheckBox = box,
+                    ActiveSwatch = activeSwatch,
+                    DimmedSwatch = dimmedSwatch,
+                    SwatchPx = swatchPx,
+                    GapPx = swatchGap,
+                });
                 iconControls.Add(new IconControl(option.Id, box));
-                enableSetters.Add(setEnabled);
             }
 
             enableBox.CheckedChanged += (_, _) =>
             {
                 bool enabled = enableBox.Checked;
-                foreach (Action<bool> setter in enableSetters)
-                    setter(enabled);
+                foreach (IconControl icon in iconControls)
+                    icon.Box.Enabled = enabled;
+                grid.Invalidate();
             };
 
             _providerRows.Add(new RowControls(row.ProviderId, enableBox, iconControls));
@@ -1184,11 +1357,10 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(descLabel, 0, startRow + 1);
     }
 
-    private Panel CreatePageHost(string name) => new()
+    private Panel CreatePageHost(string name) => new BufferedPanel
     {
         Name = name,
         Dock = DockStyle.Fill,
-        AutoScroll = true,
         Margin = new Padding(0),
         Padding = new Padding(0),
         Visible = false,
@@ -1280,66 +1452,6 @@ internal sealed class SettingsForm : Form
             foreach (IconControl icon in row.Icons)
                 icon.Box.Checked = isChecked;
         }
-    }
-
-    private (Control Cell, CheckBox CheckBox, Action<bool> SetEnabled) CreateIconOptionCell(
-        string name,
-        IconOption option,
-        int swatchPx,
-        Padding margin)
-    {
-        Bitmap activeSwatch = RenderSwatch(option.FrameColor, swatchPx, dimmed: false);
-        Bitmap dimmedSwatch = RenderSwatch(option.FrameColor, swatchPx, dimmed: true);
-        _swatches.Add(activeSwatch);
-        _swatches.Add(dimmedSwatch);
-
-        var cell = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.LeftToRight,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = false,
-            Anchor = AnchorStyles.Left,
-            Margin = margin,
-            Padding = new Padding(0),
-        };
-
-        var checkBox = new CheckBox
-        {
-            Name = name,
-            Text = option.Label,
-            Checked = option.Checked,
-            UseMnemonic = false,
-            AutoSize = true,
-            Anchor = AnchorStyles.Left,
-            Margin = new Padding(0, 1, 0, 0),
-        };
-
-        var swatch = new PictureBox
-        {
-            Size = new Size(swatchPx, swatchPx),
-            SizeMode = PictureBoxSizeMode.CenterImage,
-            Image = activeSwatch,
-            Margin = new Padding(0, 2, 5, 0),
-            Cursor = Cursors.Hand,
-        };
-        swatch.Click += (_, _) =>
-        {
-            if (checkBox.Enabled)
-                checkBox.Checked = !checkBox.Checked;
-        };
-
-        cell.Controls.Add(swatch);
-        cell.Controls.Add(checkBox);
-
-        void SetEnabled(bool enabled)
-        {
-            checkBox.Enabled = enabled;
-            swatch.Image = enabled ? activeSwatch : dimmedSwatch;
-            swatch.Cursor = enabled ? Cursors.Hand : Cursors.Default;
-        }
-
-        return (cell, checkBox, SetEnabled);
     }
 
     private int Sc(int dip) => (int)Math.Round(dip * (DeviceDpi / 96f));
