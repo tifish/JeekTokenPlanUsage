@@ -63,7 +63,7 @@ internal static class DebugMcpServer
         host.AddTool("probe_cli_parsers", _ => Task.FromResult(ProbeCliParsers()));
         host.AddTool("probe_details_panel", args => InvokeOnUiAsync(() => ProbeDetailsPanel(context, args))
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
-        host.AddTool("probe_display_settings_dialog", args => InvokeOnUiAsync(() => ProbeDisplaySettingsDialog(context, args))
+        host.AddTool("probe_settings_dialog", args => InvokeOnUiAsync(() => ProbeSettingsDialog(context, args))
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
         host.AddTool("probe_startup_shortcut", _ => InvokeOnUiAsync(ProbeStartupShortcut)
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
@@ -399,7 +399,7 @@ internal static class DebugMcpServer
         };
     }
 
-    private static JsonObject ProbeDisplaySettingsDialog(TrayApplicationContext context, JsonObject args)
+    private static JsonObject ProbeSettingsDialog(TrayApplicationContext context, JsonObject args)
     {
         bool save = args.TryGetPropertyValue("saveScreenshots", out JsonNode? n) && n?.GetValue<bool>() == true;
 
@@ -422,17 +422,16 @@ internal static class DebugMcpServer
             && explicitEmpty.AntigravityIcons.SequenceEqual(new[] { "gemini_5h", "gemini_7d", "claude_gpt_5h", "claude_gpt_7d" })
             && explicitEmpty.GrokIcons.SequenceEqual(new[] { "7d" });
 
-        // 2. Render isolated DisplaySettingsForm offscreen in dark and light themes and verify control wiring.
-        IReadOnlyList<DisplaySettingsForm.ProviderRowConfig> rows = context.BuildDisplaySettingsRows();
+        // 2. Render isolated SettingsForm offscreen in dark and light themes across all pages and verify controls/validation.
+        SettingsForm.SettingsSnapshot snapshot = context.BuildSettingsSnapshot();
         int width;
         int height;
-        string? darkPath = null;
-        string? lightPath = null;
+        var screenshots = new JsonObject();
         string originalTheme = context.CurrentThemeSetting;
 
-        static DisplaySettingsForm CreateOffscreenForm(IReadOnlyList<DisplaySettingsForm.ProviderRowConfig> rows)
+        static SettingsForm CreateOffscreenForm(SettingsForm.SettingsSnapshot snapshot)
         {
-            var form = new DisplaySettingsForm(rows, _ => { })
+            var form = new SettingsForm(snapshot, _ => { })
             {
                 StartPosition = FormStartPosition.Manual,
                 ShowInTaskbar = false,
@@ -443,21 +442,45 @@ internal static class DebugMcpServer
             return form;
         }
 
+        void SavePages(SettingsForm form, string themeName)
+        {
+            if (!save)
+                return;
+            foreach (string page in new[] { SettingsForm.GeneralPageId, SettingsForm.ProvidersPageId, SettingsForm.NetworkPageId })
+            {
+                form.SelectPage(page);
+                using Bitmap bmp = form.RenderToBitmap();
+                string path = Path.Combine(Path.GetTempPath(), $"JeekSettingsProbe_{themeName}_{page}.png");
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                screenshots[$"{themeName}_{page}"] = path;
+            }
+            form.SelectPage(SettingsForm.GeneralPageId);
+        }
+
         bool controlsOk = false;
         bool interactionOk = false;
+        bool validationOk = false;
         try
         {
             SystemTheme.Apply("dark");
-            using (DisplaySettingsForm darkForm = CreateOffscreenForm(rows))
+            using (SettingsForm darkForm = CreateOffscreenForm(snapshot))
             {
                 using Bitmap darkBmp = darkForm.RenderToBitmap();
                 width = darkBmp.Width;
                 height = darkBmp.Height;
-                if (save)
-                {
-                    darkPath = Path.Combine(Path.GetTempPath(), "JeekDisplaySettingsProbe_dark.png");
-                    darkBmp.Save(darkPath, System.Drawing.Imaging.ImageFormat.Png);
-                }
+                SavePages(darkForm, "dark");
+
+                var navGeneral = FindNamedChild(darkForm, "Nav_general") as Control;
+                var navProviders = FindNamedChild(darkForm, "Nav_providers") as Control;
+                var navNetwork = FindNamedChild(darkForm, "Nav_network") as Control;
+                var runAtStartup = FindNamedChild(darkForm, "RunAtStartup") as CheckBox;
+                var enableNotifications = FindNamedChild(darkForm, "EnableNotifications") as CheckBox;
+                var showTaskbarWidget = FindNamedChild(darkForm, "ShowTaskbarWidget") as CheckBox;
+                var autoUpdate = FindNamedChild(darkForm, "AutoUpdate") as CheckBox;
+                var disableMirror = FindNamedChild(darkForm, "DisableMirrorDownload") as CheckBox;
+                var pollInterval = FindNamedChild(darkForm, "PollInterval") as ComboBox;
+                var themeCombo = FindNamedChild(darkForm, "Theme") as ComboBox;
+                var languageCombo = FindNamedChild(darkForm, "Language") as ComboBox;
 
                 var enableClaude = FindNamedChild(darkForm, "Enable_claude") as CheckBox;
                 var claudePrimary = FindNamedChild(darkForm, "Icon_claude_5h") as CheckBox;
@@ -471,7 +494,27 @@ internal static class DebugMcpServer
                 var hideAll = FindNamedChild(darkForm, "HideAllIcons") as Button;
                 var showAll = FindNamedChild(darkForm, "ShowAllIcons") as Button;
 
-                controlsOk = enableClaude is not null
+                var proxyMode = FindNamedChild(darkForm, "ProxyMode") as ComboBox;
+                var proxyProtocol = FindNamedChild(darkForm, "ProxyProtocol") as ComboBox;
+                var proxyHost = FindNamedChild(darkForm, "ProxyHost") as TextBox;
+                var proxyPort = FindNamedChild(darkForm, "ProxyPort") as NumericUpDown;
+                var storageMode = FindNamedChild(darkForm, "StorageMode") as ComboBox;
+                var customStorageRoot = FindNamedChild(darkForm, "CustomStorageRoot") as TextBox;
+                var browseStorage = FindNamedChild(darkForm, "BrowseStorageFolder") as Button;
+                var storageConfigPath = FindNamedChild(darkForm, "StorageConfigPath") as Label;
+
+                controlsOk = navGeneral is not null
+                    && navProviders is not null
+                    && navNetwork is not null
+                    && runAtStartup is not null
+                    && enableNotifications is not null
+                    && showTaskbarWidget is not null
+                    && autoUpdate is not null
+                    && disableMirror is not null
+                    && pollInterval is not null
+                    && themeCombo is not null
+                    && languageCombo is not null
+                    && enableClaude is not null
                     && claudePrimary is not null
                     && claudeSecondary is not null
                     && agyGemini5h is not null
@@ -481,14 +524,47 @@ internal static class DebugMcpServer
                     && grok7d is not null
                     && grokMo is null
                     && hideAll is not null
-                    && showAll is not null;
+                    && showAll is not null
+                    && proxyMode is not null
+                    && proxyProtocol is not null
+                    && proxyHost is not null
+                    && proxyPort is not null
+                    && storageMode is not null
+                    && customStorageRoot is not null
+                    && browseStorage is not null
+                    && storageConfigPath is not null;
 
-                if (enableClaude is not null
+                if (navGeneral is not null
+                    && navProviders is not null
+                    && navNetwork is not null
+                    && disableMirror is not null
+                    && pollInterval is not null
+                    && themeCombo is not null
+                    && languageCombo is not null
+                    && enableClaude is not null
                     && claudePrimary is not null
                     && claudeSecondary is not null
                     && hideAll is not null
-                    && showAll is not null)
+                    && showAll is not null
+                    && proxyMode is not null
+                    && proxyProtocol is not null
+                    && proxyHost is not null
+                    && proxyPort is not null
+                    && storageMode is not null
+                    && customStorageRoot is not null
+                    && browseStorage is not null)
                 {
+                    // General page controls
+                    darkForm.SelectPage(SettingsForm.GeneralPageId);
+                    bool navToGeneral = darkForm.ActivePage == SettingsForm.GeneralPageId;
+                    disableMirror.Checked = !snapshot.DisableMirrorDownload;
+                    pollInterval.SelectedIndex = 0; // 1 min
+                    themeCombo.SelectedIndex = 2;   // dark
+                    languageCombo.SelectedIndex = 2; // en
+
+                    // Providers page controls (must be visible for Button.PerformClick)
+                    darkForm.SelectPage(SettingsForm.ProvidersPageId);
+                    bool navToProviders = darkForm.ActivePage == SettingsForm.ProvidersPageId;
                     enableClaude.Checked = false;
                     bool disabledWhenOff = !claudePrimary.Enabled && !claudeSecondary.Enabled;
                     enableClaude.Checked = true;
@@ -498,22 +574,60 @@ internal static class DebugMcpServer
                     showAll.PerformClick();
                     bool restoredAll = claudePrimary.Checked && claudeSecondary.Checked;
                     claudePrimary.Checked = false;
-                    IReadOnlyList<DisplaySettingsForm.ProviderRowResult> captured = darkForm.CaptureResults();
-                    bool capturedOnlySecondary = captured.First(r => r.ProviderId == "claude")
+
+                    // Network & storage page controls
+                    darkForm.SelectPage(SettingsForm.NetworkPageId);
+                    bool navToNetwork = darkForm.ActivePage == SettingsForm.NetworkPageId;
+                    proxyMode.SelectedIndex = 0; // Direct
+                    bool proxyDisabledOnDirect = !proxyProtocol.Enabled && !proxyHost.Enabled && !proxyPort.Enabled;
+                    proxyMode.SelectedIndex = 2; // Custom
+                    bool proxyEnabledOnCustom = proxyProtocol.Enabled && proxyHost.Enabled && proxyPort.Enabled;
+                    proxyProtocol.SelectedItem = "http";
+                    proxyHost.Text = "127.0.0.1";
+                    proxyPort.Value = 10808;
+
+                    storageMode.SelectedIndex = 0; // AppData
+                    bool storageDisabledOnAppData = !customStorageRoot.Enabled && !browseStorage.Enabled;
+                    storageMode.SelectedIndex = 2; // Custom
+                    bool storageEnabledOnCustom = customStorageRoot.Enabled && browseStorage.Enabled;
+                    customStorageRoot.Text = @"C:\Temp\CustomRoot";
+
+                    SettingsForm.SettingsDialogResult captured = darkForm.CaptureResult();
+                    bool capturedOnlySecondary = captured.Providers.First(r => r.ProviderId == "claude")
                         .SelectedIcons.SequenceEqual(new[] { "7d" });
-                    interactionOk = disabledWhenOff && enabledWhenOn && cleared && restoredAll && capturedOnlySecondary;
+                    bool capturedGeneral = captured.DisableMirrorDownload == !snapshot.DisableMirrorDownload
+                        && captured.PollMinutes == snapshot.AllowedPollMinutes[0]
+                        && captured.Theme == "dark"
+                        && captured.Language == "en";
+                    bool capturedNetwork = captured.ProxyMode == ProxyMode.Custom
+                        && captured.ProxyProtocol == "http"
+                        && captured.ProxyHost == "127.0.0.1"
+                        && captured.ProxyPort == 10808
+                        && captured.StorageMode == SettingsStorageMode.Custom
+                        && captured.CustomStorageRoot == @"C:\Temp\CustomRoot";
+
+                    interactionOk = navToProviders && navToNetwork && navToGeneral
+                        && disabledWhenOff && enabledWhenOn && cleared && restoredAll
+                        && proxyDisabledOnDirect && proxyEnabledOnCustom
+                        && storageDisabledOnAppData && storageEnabledOnCustom
+                        && capturedOnlySecondary && capturedGeneral && capturedNetwork;
+
+                    // Validation checks
+                    bool validNow = darkForm.ValidateInput() is null;
+                    proxyHost.Text = "   ";
+                    bool rejectsBlankProxy = darkForm.ValidateInput() is not null;
+                    proxyHost.Text = "127.0.0.1";
+                    customStorageRoot.Text = "";
+                    bool rejectsBlankStorage = darkForm.ValidateInput() is not null;
+                    customStorageRoot.Text = @"C:\Temp\CustomRoot";
+                    validationOk = validNow && rejectsBlankProxy && rejectsBlankStorage;
                 }
             }
 
             SystemTheme.Apply("light");
-            using (DisplaySettingsForm lightForm = CreateOffscreenForm(rows))
+            using (SettingsForm lightForm = CreateOffscreenForm(snapshot))
             {
-                using Bitmap lightBmp = lightForm.RenderToBitmap();
-                if (save)
-                {
-                    lightPath = Path.Combine(Path.GetTempPath(), "JeekDisplaySettingsProbe_light.png");
-                    lightBmp.Save(lightPath, System.Drawing.Imaging.ImageFormat.Png);
-                }
+                SavePages(lightForm, "light");
             }
         }
         finally
@@ -521,7 +635,7 @@ internal static class DebugMcpServer
             SystemTheme.Apply(originalTheme);
         }
 
-        bool ok = singleOk && noneOk && explicitOk && controlsOk && interactionOk && width > 250 && height > 150;
+        bool ok = singleOk && noneOk && explicitOk && controlsOk && interactionOk && validationOk && width > 500 && height > 300;
         var data = new JsonObject
         {
             ["ok"] = ok,
@@ -530,10 +644,10 @@ internal static class DebugMcpServer
             ["explicitEmptyOk"] = explicitOk,
             ["controlsOk"] = controlsOk,
             ["interactionOk"] = interactionOk,
+            ["validationOk"] = validationOk,
             ["width"] = width,
             ["height"] = height,
-            ["darkScreenshot"] = darkPath,
-            ["lightScreenshot"] = lightPath,
+            ["screenshots"] = screenshots,
         };
         return new JsonObject
         {

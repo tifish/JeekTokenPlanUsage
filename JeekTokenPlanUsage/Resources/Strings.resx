@@ -21,8 +21,59 @@
   <data name="Menu_RunAtStartup" xml:space="preserve">
     <value>Run at startup</value>
   </data>
-  <data name="Menu_DisplaySettings" xml:space="preserve">
-    <value>Providers &amp;&amp; icons…</value>
+  <data name="Menu_Settings" xml:space="preserve">
+    <value>Settings…</value>
+  </data>
+  <data name="Settings_Title" xml:space="preserve">
+    <value>Settings</value>
+  </data>
+  <data name="Settings_TabGeneral" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="Settings_TabProviders" xml:space="preserve">
+    <value>Providers &amp; icons</value>
+  </data>
+  <data name="Settings_TabNetwork" xml:space="preserve">
+    <value>Network &amp; storage</value>
+  </data>
+  <data name="Settings_GeneralDescription" xml:space="preserve">
+    <value>Configure startup, notifications, polling, appearance, and updates.</value>
+  </data>
+  <data name="Settings_NetworkSection" xml:space="preserve">
+    <value>Proxy</value>
+  </data>
+  <data name="Settings_NetworkDescription" xml:space="preserve">
+    <value>Choose how outbound requests connect to provider endpoints.</value>
+  </data>
+  <data name="Settings_StorageSection" xml:space="preserve">
+    <value>Settings storage</value>
+  </data>
+  <data name="Settings_StorageDescription" xml:space="preserve">
+    <value>Choose where roaming settings are stored. Changing the location asks whether to move existing files.</value>
+  </data>
+  <data name="Settings_DisableMirrorDownload" xml:space="preserve">
+    <value>Download updates directly from GitHub (skip mirrors)</value>
+  </data>
+  <data name="Settings_ProxyMode" xml:space="preserve">
+    <value>Mode:</value>
+  </data>
+  <data name="Settings_StorageMode" xml:space="preserve">
+    <value>Location:</value>
+  </data>
+  <data name="Settings_StorageFolder" xml:space="preserve">
+    <value>Folder:</value>
+  </data>
+  <data name="Settings_StorageConfigPathLabel" xml:space="preserve">
+    <value>Config path:</value>
+  </data>
+  <data name="Settings_Browse" xml:space="preserve">
+    <value>Browse…</value>
+  </data>
+  <data name="Settings_ProxyHostRequired" xml:space="preserve">
+    <value>Please enter a proxy host when using a custom proxy.</value>
+  </data>
+  <data name="Settings_CustomStorageRequired" xml:space="preserve">
+    <value>Please choose a folder when using custom storage.</value>
   </data>
   <data name="DisplaySettings_Title" xml:space="preserve">
     <value>Providers &amp; icons</value>

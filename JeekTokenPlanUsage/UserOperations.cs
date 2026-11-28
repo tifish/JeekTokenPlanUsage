@@ -71,7 +71,6 @@ public sealed partial class TrayApplicationContext
             _settings.SwitchStorageMode(mode, customRoot, moveFiles);
             StartSettingsWatcher();
             ApplySettingsFromDisk(previousLanguage);
-            UpdateStorageMenuChecks();
             SetOperationStatus("completed", $"Storage set to {FormatStorageMode(_settings.StorageMode)}.");
         }
         catch (Exception ex)

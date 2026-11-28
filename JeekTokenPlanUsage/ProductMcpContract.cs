@@ -44,19 +44,19 @@ internal static class ProductMcpContract
                     ["type"] = "string",
                     ["enum"] = new JsonArray(
                         "refresh", "set_paused", "set_provider_enabled", "set_provider_icons",
-                        "show_display_settings", "set_poll_interval", "set_language", "set_theme",
+                        "show_settings", "set_poll_interval", "set_language", "set_theme",
                         "set_threshold_notifications", "set_taskbar_widget", "set_startup",
-                        "set_auto_update", "set_proxy", "set_storage", "show_details",
-                        "hide_details", "toggle_details", "open_log", "check_update",
+                        "set_auto_update", "set_disable_mirror_download", "set_proxy", "set_storage",
+                        "show_details", "hide_details", "toggle_details", "open_log", "check_update",
                         "show_about", "exit_app"),
                 },
                 ["provider"] = ProviderProp("Provider id for provider-specific actions."),
                 ["paused"] = Prop("boolean", "Required by set_paused."),
                 ["enabled"] = Prop(
                     "boolean",
-                    "Required by set_provider_enabled, set_threshold_notifications, set_startup, and set_auto_update."),
+                    "Required by set_provider_enabled, set_threshold_notifications, set_startup, set_auto_update, and set_disable_mirror_download."),
                 ["visible"] = Prop("boolean", "Optional for set_taskbar_widget."),
-                ["mode"] = Prop("string", "Theme (system/light/dark), proxy mode, or storage mode depending on the action."),
+                ["mode"] = Prop("string", "Settings page (general/providers/network for show_settings), theme (system/light/dark), proxy mode, or storage mode depending on the action."),
                 ["icons"] = new JsonObject
                 {
                     ["type"] = "array",

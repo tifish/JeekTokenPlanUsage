@@ -36,7 +36,7 @@ internal sealed record McpUsageWindow(
 internal sealed record McpUiState(
     DateTimeOffset GeneratedAt,
     bool DetailsVisible,
-    bool DisplaySettingsVisible,
+    bool SettingsVisible,
     bool AnchorVisible,
     string LogPath,
     McpOperationState? Operation,

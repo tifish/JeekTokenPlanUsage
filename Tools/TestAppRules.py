@@ -132,7 +132,7 @@ def test_confirmations():
     print("PASS: GUI-only migration approval, update postponement and Debug install guard")
 
 
-def test_display_settings():
+def test_settings_dialog():
     original_state = state()["settings"]
     original_enabled = {
         "claude": original_state["showClaude"],
@@ -142,6 +142,15 @@ def test_display_settings():
         "grok": original_state["showGrok"],
     }
     original_icons = dict(original_state["providerIcons"])
+    original_poll = original_state["pollMinutes"]
+    original_notify = original_state["enableThresholdNotifications"]
+    original_widget = original_state["showTaskbarWidget"]
+    original_auto_update = original_state["autoUpdate"]
+    original_disable_mirror = original_state["disableMirrorDownload"]
+    original_proxy_mode = original_state["proxyMode"]
+    original_proxy_protocol = original_state["proxyProtocol"]
+    original_proxy_host = original_state["proxyHost"]
+    original_proxy_port = original_state["proxyPort"]
     try:
         # 0. Verify actual slot counts per provider in allowedValues.
         icon_options = state()["allowedValues"]["providerIconOptions"]
@@ -151,38 +160,71 @@ def test_display_settings():
         assert icon_options["antigravity"] == ["gemini_5h", "gemini_7d", "claude_gpt_5h", "claude_gpt_7d"]
         assert icon_options["grok"] == ["7d"]
 
-        # 1. Drive the combined Providers & icons dialog via Product + Debug MCP.
-        call("ui_action", {"action": "show_display_settings"}, "product")
-        assert state()["displaySettingsVisible"] is True
-        set_value("Context._displaySettingsForm.#Enable_claude.Checked", True)
-        set_value("Context._displaySettingsForm.#Enable_codex.Checked", False)
-        set_value("Context._displaySettingsForm.#Enable_cursor.Checked", False)
-        set_value("Context._displaySettingsForm.#Enable_antigravity.Checked", True)
-        set_value("Context._displaySettingsForm.#Enable_grok.Checked", True)
-        invoke("Context._displaySettingsForm.#HideAllIcons.PerformClick")
-        assert get("Context._displaySettingsForm.#Icon_claude_5h.Checked") is False
-        assert get("Context._displaySettingsForm.#Icon_antigravity_gemini_5h.Checked") is False
-        assert get("Context._displaySettingsForm.#Icon_grok_7d.Checked") is False
-        invoke("Context._displaySettingsForm.#ShowAllIcons.PerformClick")
-        assert get("Context._displaySettingsForm.#Icon_antigravity_claude_gpt_7d.Checked") is True
-        set_value("Context._displaySettingsForm.#Icon_claude_5h.Checked", False)
-        set_value("Context._displaySettingsForm.#Icon_claude_7d.Checked", True)
-        set_value("Context._displaySettingsForm.#Icon_antigravity_gemini_5h.Checked", True)
-        set_value("Context._displaySettingsForm.#Icon_antigravity_gemini_7d.Checked", False)
-        set_value("Context._displaySettingsForm.#Icon_antigravity_claude_gpt_5h.Checked", True)
-        set_value("Context._displaySettingsForm.#Icon_antigravity_claude_gpt_7d.Checked", False)
-        set_value("Context._displaySettingsForm.#Icon_grok_7d.Checked", True)
-        invoke("Context._displaySettingsForm.#OkButton.PerformClick")
+        # 1. Drive the unified Settings dialog across General, Providers & icons, and Network & storage.
+        call("ui_action", {"action": "show_settings"}, "product")
+        assert state()["settingsVisible"] is True
+        assert get("Context._settingsForm.ActivePage") == "general"
+
+        # General page tweaks (avoid touching RunAtStartup)
+        target_poll = 2 if original_poll != 2 else 3
+        poll_index = [1, 2, 3, 5, 10].index(target_poll)
+        set_value("Context._settingsForm.#PollInterval.SelectedIndex", poll_index)
+        set_value("Context._settingsForm.#EnableNotifications.Checked", not original_notify)
+        set_value("Context._settingsForm.#ShowTaskbarWidget.Checked", not original_widget)
+        set_value("Context._settingsForm.#AutoUpdate.Checked", not original_auto_update)
+        set_value("Context._settingsForm.#DisableMirrorDownload.Checked", not original_disable_mirror)
+
+        # Providers & icons page
+        invoke("Context._settingsForm.#Nav_providers.PerformClick")
+        assert get("Context._settingsForm.ActivePage") == "providers"
+        set_value("Context._settingsForm.#Enable_claude.Checked", True)
+        set_value("Context._settingsForm.#Enable_codex.Checked", False)
+        set_value("Context._settingsForm.#Enable_cursor.Checked", False)
+        set_value("Context._settingsForm.#Enable_antigravity.Checked", True)
+        set_value("Context._settingsForm.#Enable_grok.Checked", True)
+        invoke("Context._settingsForm.#HideAllIcons.PerformClick")
+        assert get("Context._settingsForm.#Icon_claude_5h.Checked") is False
+        assert get("Context._settingsForm.#Icon_antigravity_gemini_5h.Checked") is False
+        assert get("Context._settingsForm.#Icon_grok_7d.Checked") is False
+        invoke("Context._settingsForm.#ShowAllIcons.PerformClick")
+        assert get("Context._settingsForm.#Icon_antigravity_claude_gpt_7d.Checked") is True
+        set_value("Context._settingsForm.#Icon_claude_5h.Checked", False)
+        set_value("Context._settingsForm.#Icon_claude_7d.Checked", True)
+        set_value("Context._settingsForm.#Icon_antigravity_gemini_5h.Checked", True)
+        set_value("Context._settingsForm.#Icon_antigravity_gemini_7d.Checked", False)
+        set_value("Context._settingsForm.#Icon_antigravity_claude_gpt_5h.Checked", True)
+        set_value("Context._settingsForm.#Icon_antigravity_claude_gpt_7d.Checked", False)
+        set_value("Context._settingsForm.#Icon_grok_7d.Checked", True)
+
+        # Network & storage page (verify custom proxy persistence without triggering storage migration)
+        invoke("Context._settingsForm.#Nav_network.PerformClick")
+        assert get("Context._settingsForm.ActivePage") == "network"
+        set_value("Context._settingsForm.#ProxyMode.SelectedIndex", 2)  # Custom
+        set_value("Context._settingsForm.#ProxyProtocol.SelectedIndex", 1)  # http
+        set_value("Context._settingsForm.#ProxyHost.Text", "127.0.0.1")
+        set_value("Context._settingsForm.#ProxyPort.Value", 18080)
+
+        invoke("Context._settingsForm.#OkButton.PerformClick")
 
         after_dialog = state()
-        assert after_dialog["displaySettingsVisible"] is False
+        s = after_dialog["settings"]
+        assert after_dialog["settingsVisible"] is False
         assert after_dialog["anchorVisible"] is False
-        assert after_dialog["settings"]["showClaude"] is True
-        assert after_dialog["settings"]["showAntigravity"] is True
-        assert after_dialog["settings"]["showGrok"] is True
-        assert after_dialog["settings"]["providerIcons"]["claude"] == ["7d"]
-        assert after_dialog["settings"]["providerIcons"]["antigravity"] == ["gemini_5h", "claude_gpt_5h"]
-        assert after_dialog["settings"]["providerIcons"]["grok"] == ["7d"]
+        assert s["pollMinutes"] == target_poll
+        assert s["enableThresholdNotifications"] is (not original_notify)
+        assert s["showTaskbarWidget"] is (not original_widget)
+        assert s["autoUpdate"] is (not original_auto_update)
+        assert s["disableMirrorDownload"] is (not original_disable_mirror)
+        assert s["proxyMode"] == "custom"
+        assert s["proxyProtocol"] == "http"
+        assert s["proxyHost"] == "127.0.0.1"
+        assert s["proxyPort"] == 18080
+        assert s["showClaude"] is True
+        assert s["showAntigravity"] is True
+        assert s["showGrok"] is True
+        assert s["providerIcons"]["claude"] == ["7d"]
+        assert s["providerIcons"]["antigravity"] == ["gemini_5h", "claude_gpt_5h"]
+        assert s["providerIcons"]["grok"] == ["7d"]
         assert invoke("Context._claudeIcons.IsSlotVisible", "5h") is False
         assert invoke("Context._claudeIcons.IsSlotVisible", "7d") is True
         assert invoke("Context._antigravityIcons.IsSlotVisible", "gemini_5h") is True
@@ -201,13 +243,25 @@ def test_display_settings():
         assert invoke("Context._antigravityIcons.IsSlotVisible", "gemini_5h") is False
         assert invoke("Context._grokIcons.IsSlotVisible", "7d") is False
     finally:
-        if get("Context._displaySettingsForm") is not None:
-            invoke("Context._displaySettingsForm.Close")
+        if get("Context._settingsForm") is not None:
+            invoke("Context._settingsForm.Close")
+        call("ui_action", {"action": "set_poll_interval", "minutes": original_poll}, "product")
+        call("ui_action", {"action": "set_threshold_notifications", "enabled": original_notify}, "product")
+        call("ui_action", {"action": "set_taskbar_widget", "visible": original_widget}, "product")
+        call("ui_action", {"action": "set_auto_update", "enabled": original_auto_update}, "product")
+        call("ui_action", {"action": "set_disable_mirror_download", "enabled": original_disable_mirror}, "product")
+        call("ui_action", {
+            "action": "set_proxy",
+            "mode": original_proxy_mode,
+            "protocol": original_proxy_protocol,
+            "host": original_proxy_host,
+            "port": original_proxy_port,
+        }, "product")
         for provider, icons in original_icons.items():
             call("ui_action", {"action": "set_provider_icons", "provider": provider, "icons": icons}, "product")
         for provider, enabled in original_enabled.items():
             call("ui_action", {"action": "set_provider_enabled", "provider": provider, "enabled": enabled}, "product")
-    print("PASS: combined Providers & icons dialog, per-icon tray visibility and anchor fallback")
+    print("PASS: unified Settings dialog (general, providers/icons, proxy), per-icon tray visibility and anchor fallback")
 
 
 if __name__ == "__main__":
@@ -221,11 +275,11 @@ if __name__ == "__main__":
         "probe_dependencies",
         "probe_cli_parsers",
         "probe_details_panel",
-        "probe_display_settings_dialog",
+        "probe_settings_dialog",
     ):
         call(probe, {})
         print("PASS:", probe)
-    test_display_settings()
+    test_settings_dialog()
     test_theme()
     test_watcher()
     test_confirmations()

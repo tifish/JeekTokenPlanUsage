@@ -82,7 +82,7 @@ the updated snapshot.
 
 ### `get_ui_state`
 
-Returns the current tray UI and settings state: `detailsVisible`, `displaySettingsVisible`,
+Returns the current tray UI and settings state: `detailsVisible`, `settingsVisible`,
 `anchorVisible`, `logPath`, `settings` (including per-provider `providerIcons`), `allowedValues`
 (including `providerIconOptions`), and the latest `operation`
 (id, action, status, message). Poll the operation until completed, cancelled, postponed or failed.
@@ -98,7 +98,7 @@ Invokes a tray-menu-equivalent action on the UI thread.
 | `set_paused` | `paused` |
 | `set_provider_enabled` | `provider`, `enabled` |
 | `set_provider_icons` | `provider`, `icons`: array of provider icon ids (see `allowedValues.providerIconOptions`, or `[]` to hide all icons for that provider) |
-| `show_display_settings` | none (opens the combined Providers & icons dialog) |
+| `show_settings` | optional `mode`: `general`, `providers`, or `network` (opens the unified Settings dialog) |
 | `set_poll_interval` | `minutes`: `1`, `2`, `3`, `5`, `10` |
 | `set_theme` | `mode`: `system`, `light`, `dark` |
 | `set_language` | `language`: `""`, `zh-CN`, `en` |
@@ -106,6 +106,7 @@ Invokes a tray-menu-equivalent action on the UI thread.
 | `set_taskbar_widget` | optional `visible`, optional `offset` |
 | `set_startup` | `enabled` |
 | `set_auto_update` | `enabled` |
+| `set_disable_mirror_download` | `enabled` |
 | `set_proxy` | `mode`: `direct`, `system`, `custom`; optional `protocol`, `host`, `port` |
 | `set_storage` | `mode`: `appData`, `portable`, `custom`; optional `customRoot` |
 | `show_details` / `hide_details` / `toggle_details` | none |
@@ -123,7 +124,7 @@ argument is ignored and cannot authorize installation.
 
 `probe_details_panel` renders an isolated T3 Code-style `DetailsForm` with synthetic multi-provider usage cards in dark and light themes; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%` for inspection.
 
-`probe_display_settings_dialog` verifies legacy `IconMode` migration, isolated `DisplaySettingsForm` checkbox/button interactions, and dark/light dialog rendering; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%`.
+`probe_settings_dialog` verifies legacy `IconMode` migration, isolated `SettingsForm` controls, page switching, validation, and dark/light rendering across all pages; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%`.
 
 `probe_dependencies` takes no arguments and checks the deployed SQLite libraries
 with a parameterized Unicode read/write in a private in-memory database. It

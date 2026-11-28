@@ -21,8 +21,59 @@
   <data name="Menu_RunAtStartup" xml:space="preserve">
     <value>开机启动</value>
   </data>
-  <data name="Menu_DisplaySettings" xml:space="preserve">
-    <value>Provider 与图标…</value>
+  <data name="Menu_Settings" xml:space="preserve">
+    <value>设置…</value>
+  </data>
+  <data name="Settings_Title" xml:space="preserve">
+    <value>设置</value>
+  </data>
+  <data name="Settings_TabGeneral" xml:space="preserve">
+    <value>常规</value>
+  </data>
+  <data name="Settings_TabProviders" xml:space="preserve">
+    <value>Provider 与图标</value>
+  </data>
+  <data name="Settings_TabNetwork" xml:space="preserve">
+    <value>网络与存储</value>
+  </data>
+  <data name="Settings_GeneralDescription" xml:space="preserve">
+    <value>配置开机启动、提醒通知、轮询间隔、外观与更新行为。</value>
+  </data>
+  <data name="Settings_NetworkSection" xml:space="preserve">
+    <value>代理</value>
+  </data>
+  <data name="Settings_NetworkDescription" xml:space="preserve">
+    <value>选择访问各 Provider 接口时使用的网络代理方式。</value>
+  </data>
+  <data name="Settings_StorageSection" xml:space="preserve">
+    <value>设置存储</value>
+  </data>
+  <data name="Settings_StorageDescription" xml:space="preserve">
+    <value>选择漫游配置的保存位置。修改位置后将询问是否移动现有配置文件。</value>
+  </data>
+  <data name="Settings_DisableMirrorDownload" xml:space="preserve">
+    <value>直接从 GitHub 下载更新（跳过镜像）</value>
+  </data>
+  <data name="Settings_ProxyMode" xml:space="preserve">
+    <value>模式：</value>
+  </data>
+  <data name="Settings_StorageMode" xml:space="preserve">
+    <value>位置：</value>
+  </data>
+  <data name="Settings_StorageFolder" xml:space="preserve">
+    <value>目录：</value>
+  </data>
+  <data name="Settings_StorageConfigPathLabel" xml:space="preserve">
+    <value>配置路径：</value>
+  </data>
+  <data name="Settings_Browse" xml:space="preserve">
+    <value>浏览…</value>
+  </data>
+  <data name="Settings_ProxyHostRequired" xml:space="preserve">
+    <value>使用自定义代理时请填写代理地址。</value>
+  </data>
+  <data name="Settings_CustomStorageRequired" xml:space="preserve">
+    <value>使用自定义目录存储时请选择一个文件夹。</value>
   </data>
   <data name="DisplaySettings_Title" xml:space="preserve">
     <value>Provider 与图标</value>

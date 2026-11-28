@@ -82,7 +82,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private readonly SystemChangeListener _systemChangeListener;
     private readonly SynchronizationContext? _uiContext;
     private AboutForm? _aboutForm;
-    private DisplaySettingsForm? _displaySettingsForm;
+    private SettingsForm? _settingsForm;
 
     // Track when each provider was last polled, so a wake/unlock event can skip
     // providers whose data is still fresh (within one base poll interval). This
@@ -137,27 +137,12 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     // a constructor-only init even though it's only called from the ctor.
     private ToolStripMenuItem _pauseItem = null!;
     private ToolStripMenuItem _refreshItem = null!;
-    private ToolStripMenuItem _startupItem = null!;
-    private ToolStripMenuItem _displaySettingsItem = null!;
-    private ToolStripMenuItem _intervalParent = null!;
-    private ToolStripMenuItem _themeItem = null!;
+    private ToolStripMenuItem _settingsItem = null!;
     internal bool IsDarkTheme => Application.IsDarkModeEnabled;
     internal string CurrentThemeSetting => _settings.Theme;
 
-    private ToolStripMenuItem _languageItem = null!;
-    private ToolStripMenuItem _languageAutoItem = null!;
-    private ToolStripMenuItem _notifyItem = null!;
-    private ToolStripMenuItem _widgetItem = null!;
-    private ToolStripMenuItem _storageParent = null!;
-    private ToolStripMenuItem _storageAppDataItem = null!;
-    private ToolStripMenuItem _storagePortableItem = null!;
-    private ToolStripMenuItem _storageCustomItem = null!;
-    private ToolStripMenuItem _storageChooseCustomItem = null!;
     private ToolStripMenuItem _openLogItem = null!;
     private ToolStripMenuItem _checkUpdateItem = null!;
-    private ToolStripMenuItem _autoUpdateItem = null!;
-    private ToolStripMenuItem _proxyParent = null!;
-    private ToolStripMenuItem _proxyCustomSettingsItem = null!;
     private ToolStripMenuItem _aboutItem = null!;
     private ToolStripMenuItem _exitItem = null!;
 
@@ -301,10 +286,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _grokTimer = new WinTimer { Interval = _baseIntervalMs };
         _grokTimer.Tick += async (_, _) => await RefreshGrokAsync();
 
-        WireIntervalMenu();
-        WireLanguageMenu();
-        WireStorageMenu();
-        WireProxyMenu();
         _settingsReloadTimer = new WinTimer { Interval = (int)SettingsReloadDelay.TotalMilliseconds };
         _settingsReloadTimer.Tick += (_, _) =>
         {
@@ -334,56 +315,12 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 _ = RefreshGrokAsync(force: true);
         }
 
-        _startupItem.Checked = _settings.RunAtStartup;
-        _startupItem.Click += (_, _) =>
-        {
-            bool next = !_startupItem.Checked;
-            _settings.RunAtStartup = next;
-            _startupItem.Checked = next;
-        };
-
-        _displaySettingsItem.Click += (_, _) => ShowDisplaySettings();
-
-        _notifyItem.Checked = _settings.EnableThresholdNotifications;
-        _notifyItem.Click += (_, _) =>
-        {
-            bool next = !_notifyItem.Checked;
-            _settings.EnableThresholdNotifications = next;
-            _settings.Save();
-            _notifyItem.Checked = next;
-        };
-
-        _widgetItem.Checked = _settings.ShowTaskbarWidget;
-        _widgetItem.Click += (_, _) =>
-        {
-            bool next = !_widgetItem.Checked;
-            _settings.ShowTaskbarWidget = next;
-            _settings.Save();
-            _widgetItem.Checked = next;
-            _taskbarWidget.Visible = next;
-            if (next)
-                UpdateWidget();
-        };
+        _settingsItem.Click += (_, _) => ShowSettings();
 
         _updateTimer = new WinTimer { Interval = (int)UpdateCheckInterval.TotalMilliseconds };
         _updateTimer.Tick += async (_, _) => await CheckForUpdatesAsync(manual: false);
         if (_settings.AutoUpdate && !_paused)
             _updateTimer.Start();
-
-        _autoUpdateItem.Checked = _settings.AutoUpdate;
-        _autoUpdateItem.Click += (_, _) =>
-        {
-            bool next = !_autoUpdateItem.Checked;
-            _settings.AutoUpdate = next;
-            _settings.Save();
-            _autoUpdateItem.Checked = next;
-            if (next)
-                _updateTimer.Start();
-            else
-                _updateTimer.Stop();
-            // The next hourly tick (or app launch) will pick up any update;
-            // we don't trigger an immediate check on opt-in.
-        };
 
         // Defer the initial check briefly so we don't compete with the first
         // poll for network attention, and so a transient startup outage doesn't
@@ -412,25 +349,47 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         about.ShowDialog();
     }
 
-    internal void ShowDisplaySettings()
+    internal void ShowSettings(string? initialPage = null)
     {
         if (_disposed)
             return;
-        if (_displaySettingsForm is { IsDisposed: false })
+        if (_settingsForm is { IsDisposed: false })
         {
-            _displaySettingsForm.Activate();
+            if (!string.IsNullOrWhiteSpace(initialPage))
+                _settingsForm.SelectPage(initialPage);
+            _settingsForm.Activate();
             return;
         }
 
-        _displaySettingsForm = new DisplaySettingsForm(
-            BuildDisplaySettingsRows(),
-            results => _ = ApplyDisplaySettingsAsync(results));
-        _displaySettingsForm.FormClosed += (_, _) => _displaySettingsForm = null;
-        _displaySettingsForm.Show();
-        _displaySettingsForm.Activate();
+        _settingsForm = new SettingsForm(
+            BuildSettingsSnapshot(),
+            result => _ = ApplySettingsAsync(result),
+            initialPage);
+        _settingsForm.FormClosed += (_, _) => _settingsForm = null;
+        _settingsForm.Show();
+        _settingsForm.Activate();
     }
 
-    internal IReadOnlyList<DisplaySettingsForm.ProviderRowConfig> BuildDisplaySettingsRows()
+    internal SettingsForm.SettingsSnapshot BuildSettingsSnapshot() => new(
+        RunAtStartup: _settings.RunAtStartup,
+        EnableThresholdNotifications: _settings.EnableThresholdNotifications,
+        ShowTaskbarWidget: _settings.ShowTaskbarWidget,
+        AutoUpdate: _settings.AutoUpdate,
+        DisableMirrorDownload: _settings.DisableMirrorDownload,
+        PollMinutes: ClampPollMinutes(_settings.PollMinutes),
+        AllowedPollMinutes: AllowedPollMinutes,
+        Theme: _settings.Theme,
+        Language: _settings.Language,
+        Providers: BuildProviderRows(),
+        ProxyMode: _settings.ProxyMode,
+        ProxyProtocol: _settings.ProxyProtocol,
+        ProxyHost: _settings.ProxyHost,
+        ProxyPort: _settings.ProxyPort,
+        StorageMode: _settings.StorageMode,
+        CustomStorageRoot: _settings.CustomStorageRoot,
+        PreviewConfigRoot: _settings.PreviewConfigRoot);
+
+    internal IReadOnlyList<SettingsForm.ProviderRowConfig> BuildProviderRows()
     {
         return new[]
         {
@@ -447,24 +406,24 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             BuildRow("grok", "Grok", _grokIcons, new[] { Strings.IconLabel_Weekly }),
         };
 
-        DisplaySettingsForm.ProviderRowConfig BuildRow(
+        SettingsForm.ProviderRowConfig BuildRow(
             string id,
             string displayName,
             ProviderIcons icons,
             IReadOnlyList<string> labels)
         {
             IReadOnlyList<string> selected = _settings.GetProviderIcons(id);
-            var options = new List<DisplaySettingsForm.IconOption>(icons.SlotCount);
+            var options = new List<SettingsForm.IconOption>(icons.SlotCount);
             for (int i = 0; i < icons.SlotCount; i++)
             {
                 IconSlotSpec slot = icons.GetSlotSpec(i);
-                options.Add(new DisplaySettingsForm.IconOption(
+                options.Add(new SettingsForm.IconOption(
                     slot.Id,
                     labels[i],
                     slot.Spec.Bg,
                     selected.Contains(slot.Id, StringComparer.Ordinal)));
             }
-            return new DisplaySettingsForm.ProviderRowConfig(
+            return new SettingsForm.ProviderRowConfig(
                 id,
                 displayName,
                 _settings.IsProviderEnabled(id),
@@ -472,7 +431,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         }
     }
 
-    private async Task ApplyDisplaySettingsAsync(IReadOnlyList<DisplaySettingsForm.ProviderRowResult> results)
+    private async Task ApplySettingsAsync(SettingsForm.SettingsDialogResult result)
     {
         if (_disposed)
             return;
@@ -483,11 +442,36 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         bool prevAntigravity = _settings.ShowAntigravity;
         bool prevGrok = _settings.ShowGrok;
 
-        foreach (DisplaySettingsForm.ProviderRowResult row in results)
+        string prevTheme = _settings.Theme;
+        string prevLanguage = _settings.Language;
+        int prevPollMinutes = _settings.PollMinutes;
+        bool proxyChanged = _settings.ProxyMode != result.ProxyMode
+            || !string.Equals(_settings.ProxyProtocol, result.ProxyProtocol, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(_settings.ProxyHost, result.ProxyHost, StringComparison.OrdinalIgnoreCase)
+            || _settings.ProxyPort != result.ProxyPort;
+
+        if (_settings.RunAtStartup != result.RunAtStartup)
+            _settings.RunAtStartup = result.RunAtStartup;
+
+        _settings.EnableThresholdNotifications = result.EnableThresholdNotifications;
+        _settings.ShowTaskbarWidget = result.ShowTaskbarWidget;
+        _settings.AutoUpdate = result.AutoUpdate;
+        _settings.DisableMirrorDownload = result.DisableMirrorDownload;
+        _settings.PollMinutes = ClampPollMinutes(result.PollMinutes);
+        _settings.Theme = AppSettings.NormalizeTheme(result.Theme);
+        _settings.Language = result.Language;
+
+        foreach (SettingsForm.ProviderRowResult row in result.Providers)
         {
             _settings.SetProviderEnabled(row.ProviderId, row.Enabled);
             _settings.SetProviderIcons(row.ProviderId, row.SelectedIcons);
         }
+
+        _settings.ProxyMode = result.ProxyMode;
+        _settings.ProxyProtocol = ParseProxyProtocol(result.ProxyProtocol);
+        if (!string.IsNullOrWhiteSpace(result.ProxyHost))
+            _settings.ProxyHost = result.ProxyHost.Trim();
+        _settings.ProxyPort = Math.Clamp(result.ProxyPort, 1, 65535);
 
         _settings.Save();
 
@@ -500,14 +484,47 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         if (prevGrok && !_settings.ShowGrok)
             ResetGrokAuthState();
 
+        if (_settings.PollMinutes != prevPollMinutes)
+            ApplyPollInterval(_settings.PollMinutes);
+
+        if (!string.Equals(prevTheme, _settings.Theme, StringComparison.Ordinal))
+            OnSystemThemeChanged();
+
+        bool languageChanged = !string.Equals(prevLanguage, _settings.Language, StringComparison.Ordinal);
+        if (languageChanged)
+        {
+            ApplyUiCulture(_settings.Language);
+            RelocalizeMenu();
+        }
+
+        _taskbarWidget.Visible = _settings.ShowTaskbarWidget;
+        if (_settings.AutoUpdate && !_paused)
+            _updateTimer.Start();
+        else
+            _updateTimer.Stop();
+
         ApplyAllProviderIcons();
         ApplyTimers();
         UpdateAnchor();
         UpdateWidget();
         RefreshDetailsIfVisible();
 
+        // Storage changes require the non-modal GUI confirmation flow so the
+        // user can decide whether to move existing Config files.
+        string oldRoot = Path.GetFullPath(_settings.RoamingConfigDirectory);
+        string? customRoot = result.StorageMode == SettingsStorageMode.Custom ? result.CustomStorageRoot : null;
+        string newRoot = Path.GetFullPath(_settings.PreviewConfigRoot(result.StorageMode, customRoot));
+        if (!string.Equals(oldRoot, newRoot, StringComparison.OrdinalIgnoreCase))
+            SwitchStorageMode(result.StorageMode, customRoot);
+
         if (_paused)
             return;
+
+        if (proxyChanged)
+        {
+            await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
+            return;
+        }
 
         var tasks = new List<Task>();
         if (!prevClaude && _settings.ShowClaude)
@@ -520,8 +537,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             tasks.Add(RefreshAntigravityAsync(force: true));
         if (!prevGrok && _settings.ShowGrok)
             tasks.Add(RefreshGrokAsync(force: true));
+
         if (tasks.Count > 0)
             await Task.WhenAll(tasks);
+        else if (languageChanged)
+            await RefreshAllAsync();
     }
 
     private static void OpenLogFile()
@@ -651,15 +671,9 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _pauseItem.Checked = _paused;
         _refreshItem.Enabled = !_paused;
         _checkUpdateItem.Enabled = !_paused;
-        _startupItem.Checked = _settings.RunAtStartup;
-        _notifyItem.Checked = _settings.EnableThresholdNotifications;
-        _widgetItem.Checked = _settings.ShowTaskbarWidget;
-        _autoUpdateItem.Checked = _settings.AutoUpdate;
         _taskbarWidget.Visible = _settings.ShowTaskbarWidget;
 
-        UpdateMenuChecks();
         OnSystemThemeChanged();
-        UpdateThemeMenu();
         if (!string.Equals(previousLanguage, _settings.Language, StringComparison.Ordinal))
         {
             ApplyUiCulture(_settings.Language);
@@ -681,23 +695,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _ = RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
     }
 
-    private void UpdateMenuChecks()
-    {
-        foreach (ToolStripItem raw in _intervalParent.DropDownItems)
-            if (raw is ToolStripMenuItem item && item.Tag is int minutes)
-                item.Checked = minutes == _settings.PollMinutes;
-
-        foreach (ToolStripItem raw in _languageItem.DropDownItems)
-            if (raw is ToolStripMenuItem item && item.Tag is string code)
-                item.Checked = code == _settings.Language;
-
-        foreach (ToolStripItem raw in _proxyParent.DropDownItems)
-            if (raw is ToolStripMenuItem item && item.Tag is ProxyMode mode)
-                item.Checked = mode == _settings.ProxyMode;
-
-        UpdateStorageMenuChecks();
-    }
-
     // Fired (on the UI thread) when Windows broadcasts a light/dark switch. Repaint
     // the theme-aware surfaces at once; the tray icons are re-rendered on the next
     // poll and the context menu re-themes when next shown.
@@ -716,7 +713,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             form.Invalidate(true);
         }
         _detailsForm.NotifyThemeChanged();
-        _displaySettingsForm?.NotifyThemeChanged();
+        _settingsForm?.NotifyThemeChanged();
         _taskbarWidget.NotifyThemeChanged();
     }
 
@@ -917,41 +914,20 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _anchorIcon = rendered;
     }
 
-    private void WireIntervalMenu()
+    private void ApplyPollInterval(int minutes)
     {
-        foreach (ToolStripItem raw in _intervalParent.DropDownItems)
-        {
-            if (raw is not ToolStripMenuItem item || item.Tag is not int minutes)
-                continue;
-            item.Checked = (minutes == _settings.PollMinutes);
-            item.Click += (_, _) =>
-            {
-                _settings.PollMinutes = minutes;
-                _settings.Save();
-                _baseIntervalMs = minutes * 60_000;
-                _claudeRetryCount = 0;
-                _claudeFastPollsRemaining = 0;
-                _codexRetryCount = 0;
-                _antigravityRetryCount = 0;
-                _grokRetryCount = 0;
-                _claudeTimer.Interval = _baseIntervalMs;
-                _codexTimer.Interval = _baseIntervalMs;
-                _cursorTimer.Interval = _baseIntervalMs;
-                _antigravityTimer.Interval = _baseIntervalMs;
-                _grokTimer.Interval = _baseIntervalMs;
-                foreach (ToolStripItem sibling in _intervalParent.DropDownItems)
-                    if (sibling is ToolStripMenuItem mi)
-                        mi.Checked = ReferenceEquals(mi, item);
-            };
-        }
+        _baseIntervalMs = minutes * 60_000;
+        _claudeRetryCount = 0;
+        _claudeFastPollsRemaining = 0;
+        _codexRetryCount = 0;
+        _antigravityRetryCount = 0;
+        _grokRetryCount = 0;
+        _claudeTimer.Interval = _baseIntervalMs;
+        _codexTimer.Interval = _baseIntervalMs;
+        _cursorTimer.Interval = _baseIntervalMs;
+        _antigravityTimer.Interval = _baseIntervalMs;
+        _grokTimer.Interval = _baseIntervalMs;
     }
-
-    private static string ThemeLabel(string theme) => theme switch
-    {
-        "light" => Strings.Theme_Light,
-        "dark" => Strings.Theme_Dark,
-        _ => Strings.Theme_System,
-    };
 
     private void SetTheme(string theme)
     {
@@ -960,29 +936,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _settings.Theme = theme;
         _settings.Save();
         OnSystemThemeChanged();
-        UpdateThemeMenu();
-    }
-
-    private void UpdateThemeMenu()
-    {
-        _themeItem.Text = Strings.Menu_Theme;
-        foreach (ToolStripMenuItem item in _themeItem.DropDownItems)
-        {
-            string theme = (string)item.Tag!;
-            item.Text = ThemeLabel(theme);
-            item.Checked = theme == _settings.Theme;
-        }
-    }
-
-    private void WireLanguageMenu()
-    {
-        foreach (ToolStripItem raw in _languageItem.DropDownItems)
-        {
-            if (raw is not ToolStripMenuItem item || item.Tag is not string code)
-                continue;
-            item.Checked = (code == _settings.Language);
-            item.Click += (_, _) => SetLanguage(code);
-        }
     }
 
     private void SetLanguage(string code)
@@ -1013,136 +966,15 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         catch (CultureNotFoundException) { }
     }
 
-    private void WireStorageMenu()
-    {
-        _storageAppDataItem.Click += (_, _) => SwitchStorageMode(SettingsStorageMode.AppData);
-        _storagePortableItem.Click += (_, _) => SwitchStorageMode(SettingsStorageMode.Portable);
-        _storageCustomItem.Click += (_, _) =>
-        {
-            if (string.IsNullOrWhiteSpace(_settings.CustomStorageRoot))
-                ChooseCustomStorageFolder();
-            else
-                SwitchStorageMode(SettingsStorageMode.Custom, _settings.CustomStorageRoot);
-        };
-        _storageChooseCustomItem.Click += (_, _) => ChooseCustomStorageFolder();
-        UpdateStorageMenuChecks();
-    }
-
-    private void ChooseCustomStorageFolder()
-    {
-        using var dialog = new FolderBrowserDialog
-        {
-            Description = Strings.Storage_SelectCustomFolder,
-            UseDescriptionForTitle = true,
-            SelectedPath = Directory.Exists(_settings.CustomStorageRoot)
-                ? _settings.CustomStorageRoot
-                : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        };
-
-        if (dialog.ShowDialog() == DialogResult.OK)
-            SwitchStorageMode(SettingsStorageMode.Custom, dialog.SelectedPath);
-    }
-
-    private void WireProxyMenu()
-    {
-        foreach (ToolStripItem raw in _proxyParent.DropDownItems)
-        {
-            if (raw is not ToolStripMenuItem item || item.Tag is not ProxyMode mode)
-                continue;
-            item.Checked = (mode == _settings.ProxyMode);
-            item.Click += async (_, _) =>
-            {
-                _settings.ProxyMode = mode;
-                _settings.Save();
-                foreach (ToolStripItem sibling in _proxyParent.DropDownItems)
-                    if (sibling is ToolStripMenuItem mi && mi.Tag is ProxyMode)
-                        mi.Checked = ReferenceEquals(mi, item);
-                // The next request reads the new mode through AppProxy, but poke
-                // a refresh so the change is visible without waiting for a tick.
-                await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
-            };
-        }
-
-        _proxyCustomSettingsItem.Click += async (_, _) =>
-        {
-            using var dialog = new ProxyForm(
-                _settings.ProxyProtocol, _settings.ProxyHost, _settings.ProxyPort);
-            if (dialog.ShowDialog() != DialogResult.OK)
-                return;
-            _settings.ProxyProtocol = dialog.Protocol;
-            _settings.ProxyHost = dialog.Host;
-            _settings.ProxyPort = dialog.Port;
-            // Editing the custom fields implies the user wants custom routing.
-            _settings.ProxyMode = ProxyMode.Custom;
-            _settings.Save();
-            foreach (ToolStripItem sibling in _proxyParent.DropDownItems)
-                if (sibling is ToolStripMenuItem mi && mi.Tag is ProxyMode m)
-                    mi.Checked = (m == ProxyMode.Custom);
-            await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
-        };
-    }
-
-    private static string ProxyModeLabel(ProxyMode mode) => mode switch
-    {
-        ProxyMode.System => Strings.Menu_ProxySystem,
-        ProxyMode.Direct => Strings.Menu_ProxyDirect,
-        ProxyMode.Custom => Strings.Menu_ProxyCustom,
-        _ => mode.ToString(),
-    };
-
-    private static string StorageModeLabel(SettingsStorageMode mode) => mode switch
-    {
-        SettingsStorageMode.AppData => Strings.Menu_StorageAppData,
-        SettingsStorageMode.Portable => Strings.Menu_StoragePortable,
-        SettingsStorageMode.Custom => Strings.Menu_StorageCustom,
-        _ => mode.ToString(),
-    };
-
-    private void UpdateStorageMenuChecks()
-    {
-        _storageAppDataItem.Checked = _settings.StorageMode == SettingsStorageMode.AppData;
-        _storagePortableItem.Checked = _settings.StorageMode == SettingsStorageMode.Portable;
-        _storageCustomItem.Checked = _settings.StorageMode == SettingsStorageMode.Custom;
-        _storageChooseCustomItem.ToolTipText = string.IsNullOrWhiteSpace(_settings.CustomStorageRoot)
-            ? ""
-            : _settings.CustomStorageRoot;
-    }
-
     private void RelocalizeMenu()
     {
         _pauseItem.Text = Strings.Menu_Pause;
         _refreshItem.Text = Strings.Menu_RefreshNow;
-        _startupItem.Text = Strings.Menu_RunAtStartup;
-        _displaySettingsItem.Text = Strings.Menu_DisplaySettings;
-        _intervalParent.Text = Strings.Menu_RefreshInterval;
-        _languageItem.Text = Strings.Menu_Language;
-        UpdateThemeMenu();
-        _languageAutoItem.Text = Strings.Menu_LanguageAuto;
-        _notifyItem.Text = Strings.Menu_EnableNotifications;
-        _widgetItem.Text = Strings.Menu_ShowTaskbarWidget;
-        _storageParent.Text = Strings.Menu_StorageMode;
-        _storageAppDataItem.Text = StorageModeLabel(SettingsStorageMode.AppData);
-        _storagePortableItem.Text = StorageModeLabel(SettingsStorageMode.Portable);
-        _storageCustomItem.Text = StorageModeLabel(SettingsStorageMode.Custom);
-        _storageChooseCustomItem.Text = Strings.Menu_StorageChooseCustom;
-        _proxyParent.Text = Strings.Menu_Proxy;
-        _proxyCustomSettingsItem.Text = Strings.Menu_ProxyCustomSettings;
-        foreach (ToolStripItem raw in _proxyParent.DropDownItems)
-            if (raw is ToolStripMenuItem mi && mi.Tag is ProxyMode mode)
-                mi.Text = ProxyModeLabel(mode);
+        _settingsItem.Text = Strings.Menu_Settings;
         _openLogItem.Text = Strings.Menu_OpenLog;
         _checkUpdateItem.Text = Strings.Menu_CheckForUpdates;
-        _autoUpdateItem.Text = Strings.Menu_AutoUpdate;
+        _aboutItem.Text = Strings.Menu_About;
         _exitItem.Text = Strings.Menu_Exit;
-        foreach (ToolStripItem raw in _intervalParent.DropDownItems)
-            if (raw is ToolStripMenuItem mi && mi.Tag is int minutes)
-                mi.Text = FormatMinutes(minutes);
-
-        // Language radio state may have changed; update the checkmarks.
-        foreach (ToolStripItem raw in _languageItem.DropDownItems)
-            if (raw is ToolStripMenuItem mi && mi.Tag is string code)
-                mi.Checked = (code == _settings.Language);
-        UpdateStorageMenuChecks();
 
         // Re-render the paused marker in the new language. When not paused this
         // is a no-op suffix; the metric text itself is refreshed by the caller.
@@ -1162,57 +994,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _refreshItem = new ToolStripMenuItem(Strings.Menu_RefreshNow);
         _refreshItem.Click += async (_, _) => await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
 
-        _startupItem = new ToolStripMenuItem(Strings.Menu_RunAtStartup);
-        _displaySettingsItem = new ToolStripMenuItem(Strings.Menu_DisplaySettings);
-
-        _intervalParent = new ToolStripMenuItem(Strings.Menu_RefreshInterval);
-        foreach (int min in AllowedPollMinutes)
-            _intervalParent.DropDownItems.Add(
-                new ToolStripMenuItem(FormatMinutes(min)) { Tag = min }
-            );
-
-        // Language names stay in their native script regardless of the current
-        // UI culture — that's the standard convention so users can find their
-        // language even when the app is in a script they can't read. The
-        // "follow system" item is the only one that gets localized.
-        _themeItem = new ToolStripMenuItem(Strings.Menu_Theme);
-        foreach (string theme in new[] { "system", "light", "dark" })
-        {
-            var item = new ToolStripMenuItem(ThemeLabel(theme)) { Tag = theme, Checked = theme == _settings.Theme };
-            item.Click += (_, _) => SetTheme(theme);
-            _themeItem.DropDownItems.Add(item);
-        }
-        _languageItem = new ToolStripMenuItem(Strings.Menu_Language);
-        _languageAutoItem = new ToolStripMenuItem(Strings.Menu_LanguageAuto) { Tag = "" };
-        _languageItem.DropDownItems.Add(_languageAutoItem);
-        _languageItem.DropDownItems.Add(new ToolStripMenuItem("简体中文") { Tag = "zh-CN" });
-        _languageItem.DropDownItems.Add(new ToolStripMenuItem("English") { Tag = "en" });
-
-        _notifyItem = new ToolStripMenuItem(Strings.Menu_EnableNotifications);
-        _widgetItem = new ToolStripMenuItem(Strings.Menu_ShowTaskbarWidget);
-        _autoUpdateItem = new ToolStripMenuItem(Strings.Menu_AutoUpdate);
-
-        _storageParent = new ToolStripMenuItem(Strings.Menu_StorageMode);
-        _storageAppDataItem = new ToolStripMenuItem(StorageModeLabel(SettingsStorageMode.AppData));
-        _storagePortableItem = new ToolStripMenuItem(StorageModeLabel(SettingsStorageMode.Portable));
-        _storageCustomItem = new ToolStripMenuItem(StorageModeLabel(SettingsStorageMode.Custom));
-        _storageChooseCustomItem = new ToolStripMenuItem(Strings.Menu_StorageChooseCustom);
-        _storageParent.DropDownItems.Add(_storageAppDataItem);
-        _storageParent.DropDownItems.Add(_storagePortableItem);
-        _storageParent.DropDownItems.Add(_storageCustomItem);
-        _storageParent.DropDownItems.Add(new ToolStripSeparator());
-        _storageParent.DropDownItems.Add(_storageChooseCustomItem);
-
-        // Proxy mode radios + a dialog for the custom host/port/protocol. The
-        // mode items carry their ProxyMode in Tag, mirroring the interval menu.
-        _proxyParent = new ToolStripMenuItem(Strings.Menu_Proxy);
-        foreach (ProxyMode mode in new[] { ProxyMode.Direct, ProxyMode.System, ProxyMode.Custom })
-            _proxyParent.DropDownItems.Add(
-                new ToolStripMenuItem(ProxyModeLabel(mode)) { Tag = mode }
-            );
-        _proxyParent.DropDownItems.Add(new ToolStripSeparator());
-        _proxyCustomSettingsItem = new ToolStripMenuItem(Strings.Menu_ProxyCustomSettings);
-        _proxyParent.DropDownItems.Add(_proxyCustomSettingsItem);
+        _settingsItem = new ToolStripMenuItem(Strings.Menu_Settings);
 
         _openLogItem = new ToolStripMenuItem(Strings.Menu_OpenLog);
         _openLogItem.Click += (_, _) => OpenLogFile();
@@ -1229,17 +1011,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         menu.Items.Add(_pauseItem);
         menu.Items.Add(_refreshItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_startupItem);
-        menu.Items.Add(_notifyItem);
-        menu.Items.Add(_widgetItem);
-        menu.Items.Add(_autoUpdateItem);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_displaySettingsItem);
-        menu.Items.Add(_intervalParent);
-        menu.Items.Add(_themeItem);
-        menu.Items.Add(_languageItem);
-        menu.Items.Add(_storageParent);
-        menu.Items.Add(_proxyParent);
+        menu.Items.Add(_settingsItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_checkUpdateItem);
         menu.Items.Add(_openLogItem);
@@ -1445,9 +1217,14 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 break;
             }
 
+            case "show_settings":
+                ShowSettings(request.Mode);
+                message = "Settings dialog shown.";
+                break;
+
             case "show_display_settings":
-                ShowDisplaySettings();
-                message = "Providers & icons dialog shown.";
+                ShowSettings(SettingsForm.ProvidersPageId);
+                message = "Settings dialog shown (providers).";
                 break;
 
             case "set_poll_interval":
@@ -1470,7 +1247,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             case "set_threshold_notifications":
                 _settings.EnableThresholdNotifications = RequireBool(request.Enabled, "enabled");
                 _settings.Save();
-                _notifyItem.Checked = _settings.EnableThresholdNotifications;
                 message = $"Threshold notifications set to {_settings.EnableThresholdNotifications.ToString().ToLowerInvariant()}.";
                 break;
 
@@ -1481,13 +1257,18 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
             case "set_startup":
                 _settings.RunAtStartup = RequireBool(request.Enabled, "enabled");
-                _startupItem.Checked = _settings.RunAtStartup;
                 message = $"Run at startup set to {_settings.RunAtStartup.ToString().ToLowerInvariant()}.";
                 break;
 
             case "set_auto_update":
                 SetAutoUpdateForMcp(RequireBool(request.Enabled, "enabled"));
                 message = $"Auto update set to {_settings.AutoUpdate.ToString().ToLowerInvariant()}.";
+                break;
+
+            case "set_disable_mirror_download":
+                _settings.DisableMirrorDownload = RequireBool(request.Enabled, "enabled");
+                _settings.Save();
+                message = $"Disable mirror download set to {_settings.DisableMirrorDownload.ToString().ToLowerInvariant()}.";
                 break;
 
             case "set_proxy":
@@ -1557,7 +1338,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private McpUiState BuildMcpUiState() => new(
         DateTimeOffset.UtcNow,
         _detailsForm.Visible,
-        _displaySettingsForm is { Visible: true },
+        _settingsForm is { Visible: true },
         _anchor.Visible,
         Log.FilePath,
         _operation,
@@ -1601,7 +1382,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 "set_paused",
                 "set_provider_enabled",
                 "set_provider_icons",
-                "show_display_settings",
+                "show_settings",
                 "set_poll_interval",
                 "set_language",
                 "set_theme",
@@ -1609,6 +1390,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 "set_taskbar_widget",
                 "set_startup",
                 "set_auto_update",
+                "set_disable_mirror_download",
                 "set_proxy",
                 "set_storage",
                 "show_details",
@@ -1691,20 +1473,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
         _settings.PollMinutes = minutes;
         _settings.Save();
-        _baseIntervalMs = minutes * 60_000;
-        _claudeRetryCount = 0;
-        _claudeFastPollsRemaining = 0;
-        _codexRetryCount = 0;
-        _antigravityRetryCount = 0;
-        _grokRetryCount = 0;
-        _claudeTimer.Interval = _baseIntervalMs;
-        _codexTimer.Interval = _baseIntervalMs;
-        _cursorTimer.Interval = _baseIntervalMs;
-        _antigravityTimer.Interval = _baseIntervalMs;
-        _grokTimer.Interval = _baseIntervalMs;
-        foreach (ToolStripItem sibling in _intervalParent.DropDownItems)
-            if (sibling is ToolStripMenuItem mi && mi.Tag is int itemMinutes)
-                mi.Checked = itemMinutes == minutes;
+        ApplyPollInterval(minutes);
     }
 
     private void SetTaskbarWidgetForMcp(bool? visible, int? offset)
@@ -1717,7 +1486,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _taskbarWidget.SetOffset(offset.Value);
         }
         _settings.Save();
-        _widgetItem.Checked = _settings.ShowTaskbarWidget;
         _taskbarWidget.Visible = _settings.ShowTaskbarWidget;
         if (_settings.ShowTaskbarWidget)
             UpdateWidget();
@@ -1727,7 +1495,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     {
         _settings.AutoUpdate = enabled;
         _settings.Save();
-        _autoUpdateItem.Checked = enabled;
         if (enabled && !_paused)
             _updateTimer.Start();
         else
@@ -1750,9 +1517,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 : throw new ArgumentException($"Invalid proxy port: {request.Port}");
 
         _settings.Save();
-        foreach (ToolStripItem sibling in _proxyParent.DropDownItems)
-            if (sibling is ToolStripMenuItem mi && mi.Tag is ProxyMode mode)
-                mi.Checked = mode == _settings.ProxyMode;
         await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
     }
 
@@ -2557,11 +2321,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private static int ClampPollMinutes(int minutes) =>
         Array.IndexOf(AllowedPollMinutes, minutes) >= 0 ? minutes : 5;
 
-    private static string FormatMinutes(int minutes) =>
-        minutes < 60
-            ? string.Format(Strings.Interval_MinutesFormat, minutes)
-            : string.Format(Strings.Interval_HoursFormat, minutes / 60);
-
     protected override void Dispose(bool disposing)
     {
         if (disposing && !_disposed)
@@ -2588,7 +2347,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _anchor.Dispose();
             _anchorIcon?.Dispose();
             _confirmationForm?.Close();
-            _displaySettingsForm?.Close();
+            _settingsForm?.Close();
             _aboutForm?.Dispose();
             _detailsForm.Dispose();
             _taskbarWidget.Dispose();

@@ -149,7 +149,7 @@ internal static class ProductMcpServer
             $"generatedAt: {state.GeneratedAt:O}",
             $"paused: {s.Paused.ToString().ToLowerInvariant()}",
             $"detailsVisible: {state.DetailsVisible.ToString().ToLowerInvariant()}",
-            $"displaySettingsVisible: {state.DisplaySettingsVisible.ToString().ToLowerInvariant()}",
+            $"settingsVisible: {state.SettingsVisible.ToString().ToLowerInvariant()}",
             $"providers: claude={s.ShowClaude.ToString().ToLowerInvariant()}, codex={s.ShowCodex.ToString().ToLowerInvariant()}, cursor={s.ShowCursor.ToString().ToLowerInvariant()}, antigravity={s.ShowAntigravity.ToString().ToLowerInvariant()}, grok={s.ShowGrok.ToString().ToLowerInvariant()}",
             $"providerIcons: {providerIconsText}",
             $"pollMinutes: {s.PollMinutes}",

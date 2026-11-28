@@ -20,11 +20,11 @@ internal static class DebugMcpContract
                 ["saveScreenshots"] = Prop("boolean", "When true, saves rendered dark and light PNGs under TEMP and returns their paths."),
             }),
         Tool(
-            "probe_display_settings_dialog",
-            "Verify legacy IconMode migration, isolated DisplaySettingsForm control interactions, and dark/light rendering without modifying live settings.",
+            "probe_settings_dialog",
+            "Verify legacy IconMode migration, isolated SettingsForm interactions across all pages (General, Providers & icons, Network & storage), validation, and dark/light rendering without modifying live settings.",
             new JsonObject
             {
-                ["saveScreenshots"] = Prop("boolean", "When true, saves rendered dark and light PNGs under TEMP and returns their paths."),
+                ["saveScreenshots"] = Prop("boolean", "When true, saves rendered dark and light PNGs for each settings page under TEMP and returns their paths."),
             }),
         Tool(
             "probe_dependencies",
