@@ -129,6 +129,56 @@ internal static class ProviderIconIds
         }
         return result;
     }
+
+    /// Normalizes a persisted provider display order: keeps valid provider ids
+    /// in the requested order (removing duplicates/unknowns) and appends any
+    /// omitted known providers in canonical order.
+    public static List<string> NormalizeProviderOrder(IEnumerable<string>? raw)
+    {
+        var result = new List<string>(AllProviders.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (raw is not null)
+        {
+            foreach (string? item in raw)
+            {
+                string normalized = item?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (AllProviders.Contains(normalized, StringComparer.Ordinal) && seen.Add(normalized))
+                    result.Add(normalized);
+            }
+        }
+
+        foreach (string provider in AllProviders)
+        {
+            if (seen.Add(provider))
+                result.Add(provider);
+        }
+        return result;
+    }
+
+    /// Strict parser for MCP `set_provider_order`: rejects unknown or duplicate
+    /// provider ids, then appends any omitted known providers in canonical order.
+    public static List<string> ParseStrictProviderOrder(IEnumerable<string> raw)
+    {
+        var result = new List<string>(AllProviders.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string? item in raw)
+        {
+            string normalized = item?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (!AllProviders.Contains(normalized, StringComparer.Ordinal))
+                throw new ArgumentException(
+                    $"Unknown provider '{item}'. Allowed: {string.Join(", ", AllProviders)}.");
+            if (!seen.Add(normalized))
+                throw new ArgumentException($"Duplicate provider '{normalized}' in provider order.");
+            result.Add(normalized);
+        }
+
+        foreach (string provider in AllProviders)
+        {
+            if (seen.Add(provider))
+                result.Add(provider);
+        }
+        return result;
+    }
 }
 
 /// How outbound HTTP traffic is routed.
@@ -174,6 +224,9 @@ internal sealed class AppSettings
     public bool ShowCursor { get; set; } = true;
     public bool ShowAntigravity { get; set; } = true;
     public bool ShowGrok { get; set; } = true;
+
+    /// Display order of providers in Settings, Details popup, Taskbar widget, and MCP output.
+    public List<string> ProviderOrder { get; set; } = new(ProviderIconIds.AllProviders);
 
     /// Specific tray icon ids shown for each enabled provider.
     public List<string> ClaudeIcons { get; set; } = ProviderIconIds.DefaultsFor("claude");
@@ -591,6 +644,7 @@ internal sealed class AppSettings
         ShowCursor = roaming.ShowCursor;
         ShowAntigravity = roaming.ShowAntigravity;
         ShowGrok = roaming.ShowGrok;
+        ProviderOrder = ProviderIconIds.NormalizeProviderOrder(roaming.ProviderOrder);
 
         IconDisplayMode fallbackMode = roaming.IconMode ?? IconDisplayMode.Double;
         List<string> claudeIcons = ResolveIcons("claude", roaming.ClaudeIcons, fallbackMode);
@@ -631,6 +685,7 @@ internal sealed class AppSettings
 
     private static void NormalizeRoamingFile(RoamingSettingsFile roaming)
     {
+        roaming.ProviderOrder = ProviderIconIds.NormalizeProviderOrder(roaming.ProviderOrder);
         IconDisplayMode fallbackMode = roaming.IconMode ?? IconDisplayMode.Double;
         roaming.ClaudeIcons = ResolveIcons("claude", roaming.ClaudeIcons, fallbackMode);
         roaming.CodexIcons = ResolveIcons("codex", roaming.CodexIcons, fallbackMode);
@@ -740,6 +795,7 @@ internal sealed class AppSettings
         public bool ShowCursor { get; set; } = true;
         public bool ShowAntigravity { get; set; } = true;
         public bool ShowGrok { get; set; } = true;
+        public List<string>? ProviderOrder { get; set; }
 
         public List<string>? ClaudeIcons { get; set; }
         public List<string>? CodexIcons { get; set; }
@@ -765,6 +821,7 @@ internal sealed class AppSettings
             ShowCursor = settings.ShowCursor,
             ShowAntigravity = settings.ShowAntigravity,
             ShowGrok = settings.ShowGrok,
+            ProviderOrder = ProviderIconIds.NormalizeProviderOrder(settings.ProviderOrder),
             ClaudeIcons = ProviderIconIds.Normalize("claude", settings.ClaudeIcons),
             CodexIcons = ProviderIconIds.Normalize("codex", settings.CodexIcons),
             CursorIcons = ProviderIconIds.Normalize("cursor", settings.CursorIcons),

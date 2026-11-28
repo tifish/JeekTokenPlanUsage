@@ -391,20 +391,27 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     internal IReadOnlyList<SettingsForm.ProviderRowConfig> BuildProviderRows()
     {
-        return new[]
+        IReadOnlyList<string> order = ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder);
+        var list = new List<SettingsForm.ProviderRowConfig>(order.Count);
+        foreach (string id in order)
         {
-            BuildRow("claude", "Claude", _claudeIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
-            BuildRow("codex", "Codex", _codexIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
-            BuildRow("cursor", "Cursor", _cursorIcons, new[] { Strings.IconLabel_CursorAuto, Strings.IconLabel_CursorApi }),
-            BuildRow("antigravity", "Antigravity", _antigravityIcons, new[]
+            list.Add(id switch
             {
-                Strings.IconLabel_Gemini5h,
-                Strings.IconLabel_GeminiWeekly,
-                Strings.IconLabel_ClaudeGpt5h,
-                Strings.IconLabel_ClaudeGptWeekly,
-            }),
-            BuildRow("grok", "Grok", _grokIcons, new[] { Strings.IconLabel_Weekly }),
-        };
+                "claude" => BuildRow("claude", "Claude", _claudeIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
+                "codex" => BuildRow("codex", "Codex", _codexIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
+                "cursor" => BuildRow("cursor", "Cursor", _cursorIcons, new[] { Strings.IconLabel_CursorAuto, Strings.IconLabel_CursorApi }),
+                "antigravity" => BuildRow("antigravity", "Antigravity", _antigravityIcons, new[]
+                {
+                    Strings.IconLabel_Gemini5h,
+                    Strings.IconLabel_GeminiWeekly,
+                    Strings.IconLabel_ClaudeGpt5h,
+                    Strings.IconLabel_ClaudeGptWeekly,
+                }),
+                "grok" => BuildRow("grok", "Grok", _grokIcons, new[] { Strings.IconLabel_Weekly }),
+                _ => throw new ArgumentException($"Unknown provider: {id}"),
+            });
+        }
+        return list;
 
         SettingsForm.ProviderRowConfig BuildRow(
             string id,
@@ -461,6 +468,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _settings.Theme = AppSettings.NormalizeTheme(result.Theme);
         _settings.Language = result.Language;
 
+        _settings.ProviderOrder = ProviderIconIds.NormalizeProviderOrder(result.Providers.Select(static r => r.ProviderId));
         foreach (SettingsForm.ProviderRowResult row in result.Providers)
         {
             _settings.SetProviderEnabled(row.ProviderId, row.Enabled);
@@ -781,11 +789,17 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private void ApplyAllProviderIcons()
     {
-        ApplyProviderIcons("claude", _claudeIcons);
-        ApplyProviderIcons("codex", _codexIcons);
-        ApplyProviderIcons("cursor", _cursorIcons);
-        ApplyProviderIcons("antigravity", _antigravityIcons);
-        ApplyProviderIcons("grok", _grokIcons);
+        foreach (string id in ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder))
+        {
+            switch (id)
+            {
+                case "claude": ApplyProviderIcons("claude", _claudeIcons); break;
+                case "codex": ApplyProviderIcons("codex", _codexIcons); break;
+                case "cursor": ApplyProviderIcons("cursor", _cursorIcons); break;
+                case "antigravity": ApplyProviderIcons("antigravity", _antigravityIcons); break;
+                case "grok": ApplyProviderIcons("grok", _grokIcons); break;
+            }
+        }
     }
 
     private void ApplyProviderIcons(string provider, ProviderIcons icons) =>
@@ -1096,11 +1110,17 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private McpUsageState BuildMcpUsageState(string? provider)
     {
         var providers = new List<McpProviderState>(5);
-        AddProvider("claude", "Claude", _settings.ShowClaude, _claudeLastPollAt, _claudeSnap);
-        AddProvider("codex", "Codex", _settings.ShowCodex, _codexLastPollAt, _codexSnap);
-        AddProvider("cursor", "Cursor", _settings.ShowCursor, _cursorLastPollAt, _cursorSnap);
-        AddProvider("antigravity", "Antigravity", _settings.ShowAntigravity, _antigravityLastPollAt, _antigravitySnap);
-        AddProvider("grok", "Grok", _settings.ShowGrok, _grokLastPollAt, _grokSnap);
+        foreach (string id in ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder))
+        {
+            switch (id)
+            {
+                case "claude": AddProvider("claude", "Claude", _settings.ShowClaude, _claudeLastPollAt, _claudeSnap); break;
+                case "codex": AddProvider("codex", "Codex", _settings.ShowCodex, _codexLastPollAt, _codexSnap); break;
+                case "cursor": AddProvider("cursor", "Cursor", _settings.ShowCursor, _cursorLastPollAt, _cursorSnap); break;
+                case "antigravity": AddProvider("antigravity", "Antigravity", _settings.ShowAntigravity, _antigravityLastPollAt, _antigravitySnap); break;
+                case "grok": AddProvider("grok", "Grok", _settings.ShowGrok, _grokLastPollAt, _grokSnap); break;
+            }
+        }
         return new McpUsageState(DateTimeOffset.UtcNow, _paused, providers);
 
         void AddProvider(
@@ -1214,6 +1234,15 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 message = applied.Count == 0
                     ? $"Provider {provider} tray icons hidden."
                     : $"Provider {provider} tray icons set to {string.Join(", ", applied)}.";
+                break;
+            }
+
+            case "set_provider_order":
+            {
+                IReadOnlyList<string> providers = request.Providers
+                    ?? throw new ArgumentException("Missing providers array.");
+                SetProviderOrderForMcp(providers);
+                message = $"Provider order set to {string.Join(", ", _settings.ProviderOrder)}.";
                 break;
             }
 
@@ -1350,6 +1379,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _settings.ShowCursor,
             _settings.ShowAntigravity,
             _settings.ShowGrok,
+            ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder),
             BuildMcpProviderIcons(),
             _settings.PollMinutes,
             _settings.Language,
@@ -1382,6 +1412,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 "set_paused",
                 "set_provider_enabled",
                 "set_provider_icons",
+                "set_provider_order",
                 "show_settings",
                 "set_poll_interval",
                 "set_language",
@@ -1464,6 +1495,15 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _settings.Save();
         ApplyAllProviderIcons();
         UpdateAnchor();
+    }
+
+    private void SetProviderOrderForMcp(IReadOnlyList<string> providers)
+    {
+        _settings.ProviderOrder = ProviderIconIds.ParseStrictProviderOrder(providers);
+        _settings.Save();
+        ApplyAllProviderIcons();
+        UpdateWidget();
+        RefreshDetailsIfVisible();
     }
 
     private void SetPollIntervalForMcp(int minutes)
@@ -2212,16 +2252,17 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private IReadOnlyList<TaskbarWidget.Column> BuildWidgetColumns()
     {
         var list = new List<TaskbarWidget.Column>(6);
-        if (_settings.ShowClaude)
-            AddWidgetColumns(list, _claudeIcons, _claudeSnap);
-        if (_settings.ShowCodex)
-            AddWidgetColumns(list, _codexIcons, _codexSnap);
-        if (_settings.ShowCursor)
-            AddWidgetColumns(list, _cursorIcons, _cursorSnap);
-        if (_settings.ShowAntigravity)
-            AddWidgetColumns(list, _antigravityIcons, _antigravitySnap);
-        if (_settings.ShowGrok)
-            AddWidgetColumns(list, _grokIcons, _grokSnap);
+        foreach (string id in ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder))
+        {
+            switch (id)
+            {
+                case "claude" when _settings.ShowClaude: AddWidgetColumns(list, _claudeIcons, _claudeSnap); break;
+                case "codex" when _settings.ShowCodex: AddWidgetColumns(list, _codexIcons, _codexSnap); break;
+                case "cursor" when _settings.ShowCursor: AddWidgetColumns(list, _cursorIcons, _cursorSnap); break;
+                case "antigravity" when _settings.ShowAntigravity: AddWidgetColumns(list, _antigravityIcons, _antigravitySnap); break;
+                case "grok" when _settings.ShowGrok: AddWidgetColumns(list, _grokIcons, _grokSnap); break;
+            }
+        }
         return list;
     }
 
@@ -2273,16 +2314,17 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private IReadOnlyList<DetailsForm.ProviderSection> BuildDetailsSections()
     {
         var list = new List<DetailsForm.ProviderSection>(5);
-        if (_settings.ShowClaude)
-            list.Add(BuildSection("claude", "Claude Code", _claudeIcons, _claudeSnap));
-        if (_settings.ShowCodex)
-            list.Add(BuildSection("codex", "Codex", _codexIcons, _codexSnap));
-        if (_settings.ShowCursor)
-            list.Add(BuildSection("cursor", "Cursor", _cursorIcons, _cursorSnap));
-        if (_settings.ShowAntigravity)
-            list.Add(BuildSection("antigravity", "Antigravity", _antigravityIcons, _antigravitySnap));
-        if (_settings.ShowGrok)
-            list.Add(BuildSection("grok", "Grok", _grokIcons, _grokSnap));
+        foreach (string id in ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder))
+        {
+            switch (id)
+            {
+                case "claude" when _settings.ShowClaude: list.Add(BuildSection("claude", "Claude Code", _claudeIcons, _claudeSnap)); break;
+                case "codex" when _settings.ShowCodex: list.Add(BuildSection("codex", "Codex", _codexIcons, _codexSnap)); break;
+                case "cursor" when _settings.ShowCursor: list.Add(BuildSection("cursor", "Cursor", _cursorIcons, _cursorSnap)); break;
+                case "antigravity" when _settings.ShowAntigravity: list.Add(BuildSection("antigravity", "Antigravity", _antigravityIcons, _antigravitySnap)); break;
+                case "grok" when _settings.ShowGrok: list.Add(BuildSection("grok", "Grok", _grokIcons, _grokSnap)); break;
+            }
+        }
         return list;
     }
 

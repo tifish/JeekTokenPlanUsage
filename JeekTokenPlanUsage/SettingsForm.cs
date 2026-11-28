@@ -79,7 +79,116 @@ internal sealed class SettingsForm : Form
     private sealed record RowControls(
         string ProviderId,
         CheckBox EnableBox,
+        ArrowButtonControl MoveUpButton,
+        ArrowButtonControl MoveDownButton,
         IReadOnlyList<IconControl> Icons);
+
+    /// Compact borderless up/down chevron button for reordering provider rows.
+    private sealed class ArrowButtonControl : Control
+    {
+        private readonly bool _isUp;
+        private bool _hovered;
+        private Color _bg;
+        private Color _hoverBg;
+        private Color _fg;
+        private Color _disabledFg;
+
+        public ArrowButtonControl(bool isUp)
+        {
+            _isUp = isUp;
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.UserPaint
+                | ControlStyles.Selectable,
+                true);
+            TabStop = true;
+            Cursor = Cursors.Hand;
+        }
+
+        public void PerformClick()
+        {
+            if (Enabled)
+                OnClick(EventArgs.Empty);
+        }
+
+        public void ConfigureColors(Color bg, Color hoverBg, Color fg, Color disabledFg)
+        {
+            _bg = bg;
+            _hoverBg = hoverBg;
+            _fg = fg;
+            _disabledFg = disabledFg;
+            BackColor = bg;
+            Invalidate();
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            if (!Enabled)
+                _hovered = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (Enabled)
+            {
+                _hovered = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hovered = false;
+            Invalidate();
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode is Keys.Space or Keys.Enter)
+            {
+                PerformClick();
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(_bg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            float scale = Math.Max(1f, DeviceDpi / 96f);
+            if (Enabled && _hovered)
+            {
+                using GraphicsPath path = RoundedRect(new RectangleF(0, 0, Width - 1, Height - 1), 4f * scale);
+                using var hoverBrush = new SolidBrush(_hoverBg);
+                g.FillPath(hoverBrush, path);
+            }
+
+            float cx = Width / 2f;
+            float cy = Height / 2f;
+            float dx = 3.5f * scale;
+            float dy = 2.0f * scale;
+            PointF[] pts = _isUp
+                ? new[] { new PointF(cx - dx, cy + dy), new PointF(cx, cy - dy), new PointF(cx + dx, cy + dy) }
+                : new[] { new PointF(cx - dx, cy - dy), new PointF(cx, cy + dy), new PointF(cx + dx, cy - dy) };
+
+            using var pen = new Pen(Enabled ? _fg : _disabledFg, Math.Max(1.4f, 1.5f * scale))
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            g.DrawLines(pen, pts);
+        }
+    }
 
     private const int WM_SETREDRAW = 0x000B;
     private const uint RDW_INVALIDATE = 0x0001;
@@ -313,6 +422,7 @@ internal sealed class SettingsForm : Form
     private readonly ComboBox _languageCombo;
 
     // Providers page controls
+    private readonly SwatchGridPanel _providersGrid;
     private readonly Button _hideAllIconsButton;
     private readonly Button _showAllIconsButton;
 
@@ -376,6 +486,7 @@ internal sealed class SettingsForm : Form
             _languageCombo) = BuildGeneralPage(initial);
 
         (Panel providersPage,
+            _providersGrid,
             _hideAllIconsButton,
             _showAllIconsButton) = BuildProvidersPage(initial.Providers);
 
@@ -633,6 +744,15 @@ internal sealed class SettingsForm : Form
         foreach (Label label in _mutedLabels)
             label.ForeColor = muted;
 
+        Color arrowHover = dark ? Color.FromArgb(52, 52, 58) : Color.FromArgb(228, 232, 238);
+        Color arrowFg = dark ? Color.FromArgb(215, 215, 222) : Color.FromArgb(65, 70, 80);
+        Color arrowDisabled = dark ? Color.FromArgb(85, 85, 92) : Color.FromArgb(190, 195, 202);
+        foreach (RowControls row in _providerRows)
+        {
+            row.MoveUpButton.ConfigureColors(canvas, arrowHover, arrowFg, arrowDisabled);
+            row.MoveDownButton.ConfigureColors(canvas, arrowHover, arrowFg, arrowDisabled);
+        }
+
         ApplyNavColors();
         Invalidate(true);
     }
@@ -821,7 +941,7 @@ internal sealed class SettingsForm : Form
         return (page, runAtStartup, enableNotifications, showTaskbarWidget, autoUpdate, disableMirror, pollCombo, themeCombo, languageCombo);
     }
 
-    private (Panel Page, Button HideAll, Button ShowAll) BuildProvidersPage(IReadOnlyList<ProviderRowConfig> rows)
+    private (Panel Page, SwatchGridPanel Grid, Button HideAll, Button ShowAll) BuildProvidersPage(IReadOnlyList<ProviderRowConfig> rows)
     {
         var page = CreatePageHost("Page_providers");
         var layout = new TableLayoutPanel
@@ -841,13 +961,15 @@ internal sealed class SettingsForm : Form
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 3,
+            ColumnCount = 5,
             Margin = new Padding(0, 0, 0, Sc(14)),
             Padding = new Padding(0),
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // MoveUp
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // MoveDown
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Provider
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Icon col 1
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // Icon col 2
 
         var providerHeader = new Label
         {
@@ -855,7 +977,7 @@ internal sealed class SettingsForm : Form
             Font = _subHeaderFont,
             AutoSize = true,
             Anchor = AnchorStyles.Left,
-            Margin = new Padding(Sc(2), 0, Sc(22), Sc(6)),
+            Margin = new Padding(Sc(2), 0, Sc(18), Sc(6)),
         };
         var iconsHeader = new Label
         {
@@ -865,30 +987,55 @@ internal sealed class SettingsForm : Form
             Anchor = AnchorStyles.Left,
             Margin = new Padding(Sc(2), 0, 0, Sc(6)),
         };
-        grid.Controls.Add(providerHeader, 0, 0);
-        grid.Controls.Add(iconsHeader, 1, 0);
+        grid.Controls.Add(providerHeader, 2, 0);
+        grid.Controls.Add(iconsHeader, 3, 0);
         grid.SetColumnSpan(iconsHeader, 2);
 
         Panel headerDivider = CreateHorizontalDivider(new Padding(0, 0, 0, Sc(8)));
         grid.Controls.Add(headerDivider, 0, 1);
-        grid.SetColumnSpan(headerDivider, 3);
+        grid.SetColumnSpan(headerDivider, 5);
 
+        int arrowSize = Sc(20);
         int swatchPx = Math.Max(14, Sc(16));
         int swatchGap = Sc(5);
         int rowIndex = 2;
-        foreach (ProviderRowConfig row in rows)
+        for (int rIdx = 0; rIdx < rows.Count; rIdx++)
         {
+            ProviderRowConfig row = rows[rIdx];
+            string providerId = row.ProviderId;
+
+            var moveUp = new ArrowButtonControl(isUp: true)
+            {
+                Name = $"MoveUp_{providerId}",
+                Size = new Size(arrowSize, arrowSize),
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, Sc(3), Sc(2), Sc(5)),
+                Enabled = rIdx > 0,
+            };
+            var moveDown = new ArrowButtonControl(isUp: false)
+            {
+                Name = $"MoveDown_{providerId}",
+                Size = new Size(arrowSize, arrowSize),
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, Sc(3), Sc(8), Sc(5)),
+                Enabled = rIdx < rows.Count - 1,
+            };
+            moveUp.Click += (_, _) => MoveProvider(providerId, -1);
+            moveDown.Click += (_, _) => MoveProvider(providerId, +1);
+
             var enableBox = new CheckBox
             {
-                Name = $"Enable_{row.ProviderId}",
+                Name = $"Enable_{providerId}",
                 Text = row.DisplayName,
                 Checked = row.Enabled,
                 UseMnemonic = false,
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, Sc(4), Sc(22), Sc(6)),
+                Margin = new Padding(0, Sc(4), Sc(18), Sc(6)),
             };
-            grid.Controls.Add(enableBox, 0, rowIndex);
+            grid.Controls.Add(moveUp, 0, rowIndex);
+            grid.Controls.Add(moveDown, 1, rowIndex);
+            grid.Controls.Add(enableBox, 2, rowIndex);
 
             var iconControls = new List<IconControl>(row.Icons.Count);
 
@@ -896,13 +1043,13 @@ internal sealed class SettingsForm : Form
             for (int i = 0; i < row.Icons.Count; i++)
             {
                 IconOption option = row.Icons[i];
-                int col = 1 + (i % 2);
+                int col = 3 + (i % 2);
                 int subRow = rowIndex + (i / 2);
                 bool isLastSubRow = (i / 2) == subRows - 1;
                 Padding cellMargin = new(
                     swatchPx + swatchGap,
                     Sc(4),
-                    col == 1 ? Sc(18) : 0,
+                    (i % 2) == 0 ? Sc(16) : 0,
                     isLastSubRow ? Sc(8) : Sc(4));
 
                 Bitmap activeSwatch = RenderSwatch(option.FrameColor, swatchPx, dimmed: false);
@@ -912,7 +1059,7 @@ internal sealed class SettingsForm : Form
 
                 var box = new CheckBox
                 {
-                    Name = $"Icon_{row.ProviderId}_{option.Id}",
+                    Name = $"Icon_{providerId}_{option.Id}",
                     Text = option.Label,
                     Checked = option.Checked,
                     Enabled = row.Enabled,
@@ -942,7 +1089,7 @@ internal sealed class SettingsForm : Form
                 grid.Invalidate();
             };
 
-            _providerRows.Add(new RowControls(row.ProviderId, enableBox, iconControls));
+            _providerRows.Add(new RowControls(providerId, enableBox, moveUp, moveDown, iconControls));
             rowIndex += subRows;
         }
 
@@ -983,7 +1130,69 @@ internal sealed class SettingsForm : Form
         layout.Controls.Add(quickActions, 0, 3);
 
         page.Controls.Add(layout);
-        return (page, hideAll, showAll);
+        return (page, grid, hideAll, showAll);
+    }
+
+    private void MoveProvider(string providerId, int delta)
+    {
+        int index = _providerRows.FindIndex(r => string.Equals(r.ProviderId, providerId, StringComparison.Ordinal));
+        int nextIndex = index + delta;
+        if (index < 0 || nextIndex < 0 || nextIndex >= _providerRows.Count)
+            return;
+
+        (_providerRows[index], _providerRows[nextIndex]) = (_providerRows[nextIndex], _providerRows[index]);
+        RelayoutProviderRows();
+    }
+
+    private void RelayoutProviderRows()
+    {
+        bool freezeRedraw = _providersGrid.IsHandleCreated && _providersGrid.Visible;
+        if (freezeRedraw)
+            SendMessage(_providersGrid.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+
+        _providersGrid.SuspendLayout();
+        try
+        {
+            int rowIndex = 2;
+            for (int rIdx = 0; rIdx < _providerRows.Count; rIdx++)
+            {
+                RowControls row = _providerRows[rIdx];
+                row.MoveUpButton.Enabled = rIdx > 0;
+                row.MoveDownButton.Enabled = rIdx < _providerRows.Count - 1;
+
+                _providersGrid.SetCellPosition(row.MoveUpButton, new TableLayoutPanelCellPosition(0, rowIndex));
+                _providersGrid.SetCellPosition(row.MoveDownButton, new TableLayoutPanelCellPosition(1, rowIndex));
+                _providersGrid.SetCellPosition(row.EnableBox, new TableLayoutPanelCellPosition(2, rowIndex));
+
+                int subRows = Math.Max(1, (row.Icons.Count + 1) / 2);
+                for (int i = 0; i < row.Icons.Count; i++)
+                {
+                    int col = 3 + (i % 2);
+                    int subRow = rowIndex + (i / 2);
+                    _providersGrid.SetCellPosition(row.Icons[i].Box, new TableLayoutPanelCellPosition(col, subRow));
+                }
+
+                rowIndex += subRows;
+            }
+        }
+        finally
+        {
+            _providersGrid.ResumeLayout(true);
+        }
+
+        if (freezeRedraw)
+        {
+            SendMessage(_providersGrid.Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+            RedrawWindow(
+                _providersGrid.Handle,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        }
+        else
+        {
+            _providersGrid.Invalidate();
+        }
     }
 
     private (

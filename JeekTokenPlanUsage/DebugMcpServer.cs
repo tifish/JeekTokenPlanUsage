@@ -415,12 +415,13 @@ internal static class DebugMcpServer
         bool noneOk = ProviderIconIds.AllProviders.All(p => migratedNone.GetProviderIcons(p).Count == 0);
 
         AppSettings explicitEmpty = AppSettings.FromRoamingJsonForProbe(
-            "{\"IconMode\":\"Double\",\"ClaudeIcons\":[],\"CursorIcons\":[\"auto\"],\"AntigravityIcons\":[\"5h\",\"7d\"],\"GrokIcons\":[\"7d\",\"mo\"]}");
+            "{\"IconMode\":\"Double\",\"ClaudeIcons\":[],\"CursorIcons\":[\"auto\"],\"AntigravityIcons\":[\"5h\",\"7d\"],\"GrokIcons\":[\"7d\",\"mo\"],\"ProviderOrder\":[\"grok\",\"antigravity\",\"grok\",\"unknown\"]}");
         bool explicitOk = explicitEmpty.ClaudeIcons.Count == 0
             && explicitEmpty.CursorIcons.SequenceEqual(new[] { "auto" })
             && explicitEmpty.CodexIcons.SequenceEqual(new[] { "5h", "7d" })
             && explicitEmpty.AntigravityIcons.SequenceEqual(new[] { "gemini_5h", "gemini_7d", "claude_gpt_5h", "claude_gpt_7d" })
-            && explicitEmpty.GrokIcons.SequenceEqual(new[] { "7d" });
+            && explicitEmpty.GrokIcons.SequenceEqual(new[] { "7d" })
+            && explicitEmpty.ProviderOrder.SequenceEqual(new[] { "grok", "antigravity", "claude", "codex", "cursor" });
 
         // 2. Render isolated SettingsForm offscreen in dark and light themes across all pages and verify controls/validation.
         SettingsForm.SettingsSnapshot snapshot = context.BuildSettingsSnapshot();
@@ -490,6 +491,10 @@ internal static class DebugMcpServer
                 var languageCombo = FindNamedChild(darkForm, "Language") as ComboBox;
 
                 var enableClaude = FindNamedChild(darkForm, "Enable_claude") as CheckBox;
+                var moveUpFirst = FindNamedChild(darkForm, $"MoveUp_{snapshot.Providers[0].ProviderId}") as Control;
+                var moveDownFirst = FindNamedChild(darkForm, $"MoveDown_{snapshot.Providers[0].ProviderId}") as Control;
+                var moveUpLast = FindNamedChild(darkForm, $"MoveUp_{snapshot.Providers[^1].ProviderId}") as Control;
+                var moveDownLast = FindNamedChild(darkForm, $"MoveDown_{snapshot.Providers[^1].ProviderId}") as Control;
                 var claudePrimary = FindNamedChild(darkForm, "Icon_claude_5h") as CheckBox;
                 var claudeSecondary = FindNamedChild(darkForm, "Icon_claude_7d") as CheckBox;
                 var agyGemini5h = FindNamedChild(darkForm, "Icon_antigravity_gemini_5h") as CheckBox;
@@ -522,6 +527,10 @@ internal static class DebugMcpServer
                     && themeCombo is not null
                     && languageCombo is not null
                     && enableClaude is not null
+                    && moveUpFirst is not null
+                    && moveDownFirst is not null
+                    && moveUpLast is not null
+                    && moveDownLast is not null
                     && claudePrimary is not null
                     && claudeSecondary is not null
                     && agyGemini5h is not null
@@ -549,6 +558,10 @@ internal static class DebugMcpServer
                     && themeCombo is not null
                     && languageCombo is not null
                     && enableClaude is not null
+                    && moveUpFirst is not null
+                    && moveDownFirst is not null
+                    && moveUpLast is not null
+                    && moveDownLast is not null
                     && claudePrimary is not null
                     && claudeSecondary is not null
                     && hideAll is not null
@@ -582,6 +595,14 @@ internal static class DebugMcpServer
                     bool restoredAll = claudePrimary.Checked && claudeSecondary.Checked;
                     claudePrimary.Checked = false;
 
+                    // Reorder providers: verify boundary disabled states and swap first two rows
+                    bool boundaryStatesOk = !moveUpFirst.Enabled && moveDownFirst.Enabled
+                        && moveUpLast.Enabled && !moveDownLast.Enabled;
+                    string firstBefore = snapshot.Providers[0].ProviderId;
+                    string secondBefore = snapshot.Providers[1].ProviderId;
+                    moveDownFirst.GetType().GetMethod("PerformClick")!.Invoke(moveDownFirst, null);
+                    bool swappedEnabled = moveUpFirst.Enabled;
+
                     // Network & storage page controls
                     darkForm.SelectPage(SettingsForm.NetworkPageId);
                     bool navToNetwork = darkForm.ActivePage == SettingsForm.NetworkPageId;
@@ -600,6 +621,8 @@ internal static class DebugMcpServer
                     customStorageRoot.Text = @"C:\Temp\CustomRoot";
 
                     SettingsForm.SettingsDialogResult captured = darkForm.CaptureResult();
+                    bool capturedOrder = captured.Providers[0].ProviderId == secondBefore
+                        && captured.Providers[1].ProviderId == firstBefore;
                     bool capturedOnlySecondary = captured.Providers.First(r => r.ProviderId == "claude")
                         .SelectedIcons.SequenceEqual(new[] { "7d" });
                     bool capturedGeneral = captured.DisableMirrorDownload == !snapshot.DisableMirrorDownload
@@ -615,6 +638,7 @@ internal static class DebugMcpServer
 
                     interactionOk = navToProviders && navToNetwork && navToGeneral
                         && disabledWhenOff && enabledWhenOn && cleared && restoredAll
+                        && boundaryStatesOk && swappedEnabled && capturedOrder
                         && proxyDisabledOnDirect && proxyEnabledOnCustom
                         && storageDisabledOnAppData && storageEnabledOnCustom
                         && capturedOnlySecondary && capturedGeneral && capturedNetwork;

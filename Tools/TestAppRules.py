@@ -142,6 +142,7 @@ def test_settings_dialog():
         "grok": original_state["showGrok"],
     }
     original_icons = dict(original_state["providerIcons"])
+    original_order = list(original_state["providerOrder"])
     original_poll = original_state["pollMinutes"]
     original_notify = original_state["enableThresholdNotifications"]
     original_widget = original_state["showTaskbarWidget"]
@@ -196,6 +197,12 @@ def test_settings_dialog():
         set_value("Context._settingsForm.#Icon_antigravity_claude_gpt_7d.Checked", False)
         set_value("Context._settingsForm.#Icon_grok_7d.Checked", True)
 
+        # Reorder: move the second provider up to index 0 (tests multi-row swap too)
+        second_provider = original_order[1]
+        first_provider = original_order[0]
+        invoke(f"Context._settingsForm.#MoveUp_{second_provider}.PerformClick")
+        expected_order = [second_provider, first_provider] + original_order[2:]
+
         # Network & storage page (verify custom proxy persistence without triggering storage migration)
         invoke("Context._settingsForm.#Nav_network.PerformClick")
         assert get("Context._settingsForm.ActivePage") == "network"
@@ -222,6 +229,7 @@ def test_settings_dialog():
         assert s["showClaude"] is True
         assert s["showAntigravity"] is True
         assert s["showGrok"] is True
+        assert s["providerOrder"] == expected_order
         assert s["providerIcons"]["claude"] == ["7d"]
         assert s["providerIcons"]["antigravity"] == ["gemini_5h", "claude_gpt_5h"]
         assert s["providerIcons"]["grok"] == ["7d"]
@@ -233,7 +241,16 @@ def test_settings_dialog():
         assert invoke("Context._antigravityIcons.IsSlotVisible", "claude_gpt_7d") is False
         assert invoke("Context._grokIcons.IsSlotVisible", "7d") is True
 
-        # 2. Hide all active icons via Product MCP -> anchor must appear.
+        # 2. Verify set_provider_order via Product MCP updates Details/Widget/Usage order.
+        custom_order = ["grok", "antigravity", "claude", "codex", "cursor"]
+        call("ui_action", {"action": "set_provider_order", "providers": custom_order}, "product")
+        assert state()["settings"]["providerOrder"] == custom_order
+        usage_ids = [p["id"] for p in call("get_usage", {}, "product")["providers"]]
+        assert usage_ids == custom_order
+        details_sections = call("invoke", {"path": "Context.BuildDetailsSections", "args": [], "depth": 2})
+        assert [sec["ProviderId"] for sec in details_sections] == ["grok", "antigravity", "claude"]
+
+        # 3. Hide all active icons via Product MCP -> anchor must appear.
         call("ui_action", {"action": "set_provider_icons", "provider": "claude", "icons": []}, "product")
         call("ui_action", {"action": "set_provider_icons", "provider": "antigravity", "icons": []}, "product")
         call("ui_action", {"action": "set_provider_icons", "provider": "grok", "icons": []}, "product")
@@ -261,7 +278,8 @@ def test_settings_dialog():
             call("ui_action", {"action": "set_provider_icons", "provider": provider, "icons": icons}, "product")
         for provider, enabled in original_enabled.items():
             call("ui_action", {"action": "set_provider_enabled", "provider": provider, "enabled": enabled}, "product")
-    print("PASS: unified Settings dialog (general, providers/icons, proxy), per-icon tray visibility and anchor fallback")
+        call("ui_action", {"action": "set_provider_order", "providers": original_order}, "product")
+    print("PASS: unified Settings dialog (general, providers/icons/order, proxy), per-icon tray visibility and anchor fallback")
 
 
 if __name__ == "__main__":

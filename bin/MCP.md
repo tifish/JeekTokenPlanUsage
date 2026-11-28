@@ -98,6 +98,7 @@ Invokes a tray-menu-equivalent action on the UI thread.
 | `set_paused` | `paused` |
 | `set_provider_enabled` | `provider`, `enabled` |
 | `set_provider_icons` | `provider`, `icons`: array of provider icon ids (see `allowedValues.providerIconOptions`, or `[]` to hide all icons for that provider) |
+| `set_provider_order` | `providers`: ordered array of provider ids (omitted providers are appended in default order) |
 | `show_settings` | optional `mode`: `general`, `providers`, or `network` (opens the unified Settings dialog) |
 | `set_poll_interval` | `minutes`: `1`, `2`, `3`, `5`, `10` |
 | `set_theme` | `mode`: `system`, `light`, `dark` |
