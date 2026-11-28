@@ -48,4 +48,4 @@ AppBar（`SHAppBarMessage` + `ABM_NEW/SETPOS`）会在屏幕某条边上**预留
 
 ## 与托盘图标的关系
 
-组件与托盘图标相互独立，可同时开启，也可把「图标显示」设为「不显示」只留组件。数据来源同一套 provider 快照，由 [TrayApplicationContext.UpdateWidget](../JeekTokenPlanUsage/TrayApplicationContext.cs) 在每次刷新后推送。
+组件与托盘图标相互独立，可同时开启，也可在「Provider 与图标…」对话框中隐藏全部托盘图标只留组件。数据来源同一套 provider 快照，由 [TrayApplicationContext.UpdateWidget](../JeekTokenPlanUsage/TrayApplicationContext.cs) 在每次刷新后推送。

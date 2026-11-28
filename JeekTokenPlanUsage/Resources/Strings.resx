@@ -21,29 +21,56 @@
   <data name="Menu_RunAtStartup" xml:space="preserve">
     <value>Run at startup</value>
   </data>
-  <data name="Menu_ShowClaude" xml:space="preserve">
-    <value>Show Claude usage</value>
+  <data name="Menu_DisplaySettings" xml:space="preserve">
+    <value>Providers &amp;&amp; icons…</value>
   </data>
-  <data name="Menu_ShowCodex" xml:space="preserve">
-    <value>Show Codex usage</value>
+  <data name="DisplaySettings_Title" xml:space="preserve">
+    <value>Providers &amp; icons</value>
   </data>
-  <data name="Menu_ShowCursor" xml:space="preserve">
-    <value>Show Cursor usage</value>
+  <data name="DisplaySettings_Description" xml:space="preserve">
+    <value>Choose which providers to monitor and which specific tray icons to display.</value>
   </data>
-  <data name="Menu_ShowGrok" xml:space="preserve">
-    <value>Show Grok usage</value>
+  <data name="DisplaySettings_ProviderColumn" xml:space="preserve">
+    <value>Provider</value>
   </data>
-  <data name="Menu_IconDisplay" xml:space="preserve">
-    <value>Icon display</value>
+  <data name="DisplaySettings_IconsColumn" xml:space="preserve">
+    <value>Tray icons</value>
   </data>
-  <data name="Menu_IconDisplayNone" xml:space="preserve">
-    <value>Hide all</value>
+  <data name="DisplaySettings_HideAllIcons" xml:space="preserve">
+    <value>Hide all icons</value>
   </data>
-  <data name="Menu_IconDisplaySingle" xml:space="preserve">
-    <value>One</value>
+  <data name="DisplaySettings_ShowAllIcons" xml:space="preserve">
+    <value>Show all icons</value>
   </data>
-  <data name="Menu_IconDisplayDouble" xml:space="preserve">
-    <value>Two</value>
+  <data name="DisplaySettings_Ok" xml:space="preserve">
+    <value>OK</value>
+  </data>
+  <data name="DisplaySettings_Cancel" xml:space="preserve">
+    <value>Cancel</value>
+  </data>
+  <data name="IconLabel_Session" xml:space="preserve">
+    <value>5h · Session</value>
+  </data>
+  <data name="IconLabel_Weekly" xml:space="preserve">
+    <value>7d · Weekly</value>
+  </data>
+  <data name="IconLabel_CursorAuto" xml:space="preserve">
+    <value>Auto · Cursor</value>
+  </data>
+  <data name="IconLabel_CursorApi" xml:space="preserve">
+    <value>API · Other</value>
+  </data>
+  <data name="IconLabel_Gemini5h" xml:space="preserve">
+    <value>Gemini · 5h</value>
+  </data>
+  <data name="IconLabel_GeminiWeekly" xml:space="preserve">
+    <value>Gemini · 7d</value>
+  </data>
+  <data name="IconLabel_ClaudeGpt5h" xml:space="preserve">
+    <value>Claude &amp; GPT · 5h</value>
+  </data>
+  <data name="IconLabel_ClaudeGptWeekly" xml:space="preserve">
+    <value>Claude &amp; GPT · 7d</value>
   </data>
   <data name="Menu_RefreshInterval" xml:space="preserve">
     <value>Refresh interval</value>
@@ -326,4 +353,33 @@ Choose No to only change the setting and leave files in their current location.<
   <data name="Update_Ready" xml:space="preserve"><value>The update is ready. Restart and install now?</value></data>
   <data name="Update_Install" xml:space="preserve"><value>Restart and install</value></data>
   <data name="Update_Later" xml:space="preserve"><value>Later</value></data>
+  <data name="Cli_StartFailedFormat" xml:space="preserve"><value>Failed to start {0} CLI: {1}</value></data>
+  <data name="Cli_TimeoutFormat" xml:space="preserve"><value>{0} CLI timed out</value></data>
+  <data name="Cli_FailedFormat" xml:space="preserve"><value>{0} CLI failed (exit {1})</value></data>
+  <data name="Claude_CliNotFound" xml:space="preserve"><value>Claude CLI not found (install claude and run /login)</value></data>
+  <data name="Claude_LimitsUnavailable" xml:space="preserve"><value>Claude CLI reported no subscription limits</value></data>
+  <data name="Codex_CliNotFound" xml:space="preserve"><value>Codex CLI not found (install codex and sign in)</value></data>
+  <data name="Grok_CliNotFound" xml:space="preserve"><value>Grok CLI not found (install grok and run 'grok login')</value></data>
+  <data name="Antigravity_CliNotFound" xml:space="preserve"><value>Antigravity CLI (agy) not found</value></data>
+  <data name="Antigravity_AuthRequired" xml:space="preserve"><value>Sign in required. Run 'agy' in a terminal to log in.</value></data>
+  <data name="Antigravity_AuthRequiredTitle" xml:space="preserve"><value>Antigravity login required</value></data>
+  <data name="Antigravity_AuthRequiredBody" xml:space="preserve"><value>Run 'agy' in a terminal to sign in, then refresh this app.</value></data>
+  <data name="Antigravity_ParseEmpty" xml:space="preserve"><value>Could not read quota from agy /usage</value></data>
+  <data name="Window_Session" xml:space="preserve"><value>Session</value></data>
+  <data name="Window_Weekly" xml:space="preserve"><value>Weekly</value></data>
+  <data name="Window_Monthly" xml:space="preserve"><value>Monthly</value></data>
+  <data name="Window_MonthlySpend" xml:space="preserve"><value>Monthly spend</value></data>
+  <data name="Window_MonthlyCreditLimit" xml:space="preserve"><value>Monthly credit limit</value></data>
+  <data name="Cursor_WindowAuto" xml:space="preserve"><value>Cursor Models</value></data>
+  <data name="Cursor_WindowApi" xml:space="preserve"><value>Other Models</value></data>
+  <data name="Cursor_WindowOverall" xml:space="preserve"><value>Overall</value></data>
+  <data name="Panel_Left" xml:space="preserve"><value>left</value></data>
+  <data name="Panel_ResetsNow" xml:space="preserve"><value>now</value></data>
+  <data name="Panel_TooltipLeftWithPace" xml:space="preserve"><value>{0}% left · {1}% of the window left</value></data>
+  <data name="Panel_TooltipLeftOnly" xml:space="preserve"><value>{0}% left</value></data>
+  <data name="Panel_TooltipEvenPaceHint" xml:space="preserve"><value>The line is where even spending would be.</value></data>
+  <data name="Panel_TooltipResets" xml:space="preserve"><value>Resets {0} · in {1}</value></data>
+  <data name="Panel_PaceAhead" xml:space="preserve"><value>Ahead of pace: spending faster than the window elapses</value></data>
+  <data name="Panel_PaceOn" xml:space="preserve"><value>On pace with the window</value></data>
+  <data name="Panel_PaceUnder" xml:space="preserve"><value>Under pace: headroom left for the rest of the window</value></data>
 </root>

@@ -132,14 +132,100 @@ def test_confirmations():
     print("PASS: GUI-only migration approval, update postponement and Debug install guard")
 
 
+def test_display_settings():
+    original_state = state()["settings"]
+    original_enabled = {
+        "claude": original_state["showClaude"],
+        "codex": original_state["showCodex"],
+        "cursor": original_state["showCursor"],
+        "antigravity": original_state["showAntigravity"],
+        "grok": original_state["showGrok"],
+    }
+    original_icons = dict(original_state["providerIcons"])
+    try:
+        # 0. Verify actual slot counts per provider in allowedValues.
+        icon_options = state()["allowedValues"]["providerIconOptions"]
+        assert icon_options["claude"] == ["5h", "7d"]
+        assert icon_options["codex"] == ["5h", "7d"]
+        assert icon_options["cursor"] == ["auto", "api"]
+        assert icon_options["antigravity"] == ["gemini_5h", "gemini_7d", "claude_gpt_5h", "claude_gpt_7d"]
+        assert icon_options["grok"] == ["7d"]
+
+        # 1. Drive the combined Providers & icons dialog via Product + Debug MCP.
+        call("ui_action", {"action": "show_display_settings"}, "product")
+        assert state()["displaySettingsVisible"] is True
+        set_value("Context._displaySettingsForm.#Enable_claude.Checked", True)
+        set_value("Context._displaySettingsForm.#Enable_codex.Checked", False)
+        set_value("Context._displaySettingsForm.#Enable_cursor.Checked", False)
+        set_value("Context._displaySettingsForm.#Enable_antigravity.Checked", True)
+        set_value("Context._displaySettingsForm.#Enable_grok.Checked", True)
+        invoke("Context._displaySettingsForm.#HideAllIcons.PerformClick")
+        assert get("Context._displaySettingsForm.#Icon_claude_5h.Checked") is False
+        assert get("Context._displaySettingsForm.#Icon_antigravity_gemini_5h.Checked") is False
+        assert get("Context._displaySettingsForm.#Icon_grok_7d.Checked") is False
+        invoke("Context._displaySettingsForm.#ShowAllIcons.PerformClick")
+        assert get("Context._displaySettingsForm.#Icon_antigravity_claude_gpt_7d.Checked") is True
+        set_value("Context._displaySettingsForm.#Icon_claude_5h.Checked", False)
+        set_value("Context._displaySettingsForm.#Icon_claude_7d.Checked", True)
+        set_value("Context._displaySettingsForm.#Icon_antigravity_gemini_5h.Checked", True)
+        set_value("Context._displaySettingsForm.#Icon_antigravity_gemini_7d.Checked", False)
+        set_value("Context._displaySettingsForm.#Icon_antigravity_claude_gpt_5h.Checked", True)
+        set_value("Context._displaySettingsForm.#Icon_antigravity_claude_gpt_7d.Checked", False)
+        set_value("Context._displaySettingsForm.#Icon_grok_7d.Checked", True)
+        invoke("Context._displaySettingsForm.#OkButton.PerformClick")
+
+        after_dialog = state()
+        assert after_dialog["displaySettingsVisible"] is False
+        assert after_dialog["anchorVisible"] is False
+        assert after_dialog["settings"]["showClaude"] is True
+        assert after_dialog["settings"]["showAntigravity"] is True
+        assert after_dialog["settings"]["showGrok"] is True
+        assert after_dialog["settings"]["providerIcons"]["claude"] == ["7d"]
+        assert after_dialog["settings"]["providerIcons"]["antigravity"] == ["gemini_5h", "claude_gpt_5h"]
+        assert after_dialog["settings"]["providerIcons"]["grok"] == ["7d"]
+        assert invoke("Context._claudeIcons.IsSlotVisible", "5h") is False
+        assert invoke("Context._claudeIcons.IsSlotVisible", "7d") is True
+        assert invoke("Context._antigravityIcons.IsSlotVisible", "gemini_5h") is True
+        assert invoke("Context._antigravityIcons.IsSlotVisible", "gemini_7d") is False
+        assert invoke("Context._antigravityIcons.IsSlotVisible", "claude_gpt_5h") is True
+        assert invoke("Context._antigravityIcons.IsSlotVisible", "claude_gpt_7d") is False
+        assert invoke("Context._grokIcons.IsSlotVisible", "7d") is True
+
+        # 2. Hide all active icons via Product MCP -> anchor must appear.
+        call("ui_action", {"action": "set_provider_icons", "provider": "claude", "icons": []}, "product")
+        call("ui_action", {"action": "set_provider_icons", "provider": "antigravity", "icons": []}, "product")
+        call("ui_action", {"action": "set_provider_icons", "provider": "grok", "icons": []}, "product")
+        after_clear = state()
+        assert after_clear["anchorVisible"] is True
+        assert invoke("Context._claudeIcons.IsSlotVisible", "7d") is False
+        assert invoke("Context._antigravityIcons.IsSlotVisible", "gemini_5h") is False
+        assert invoke("Context._grokIcons.IsSlotVisible", "7d") is False
+    finally:
+        if get("Context._displaySettingsForm") is not None:
+            invoke("Context._displaySettingsForm.Close")
+        for provider, icons in original_icons.items():
+            call("ui_action", {"action": "set_provider_icons", "provider": provider, "icons": icons}, "product")
+        for provider, enabled in original_enabled.items():
+            call("ui_action", {"action": "set_provider_enabled", "provider": provider, "enabled": enabled}, "product")
+    print("PASS: combined Providers & icons dialog, per-icon tray visibility and anchor fallback")
+
+
 if __name__ == "__main__":
     operation = state().get("operation")
     assert not operation or operation["status"] not in (
         "checking", "downloading", "awaiting_user", "installing"
     ), "Finish the current GUI operation before running tests."
-    for probe in ("probe_adapter_installation", "probe_startup_shortcut", "probe_dependencies"):
+    for probe in (
+        "probe_adapter_installation",
+        "probe_startup_shortcut",
+        "probe_dependencies",
+        "probe_cli_parsers",
+        "probe_details_panel",
+        "probe_display_settings_dialog",
+    ):
         call(probe, {})
         print("PASS:", probe)
+    test_display_settings()
     test_theme()
     test_watcher()
     test_confirmations()

@@ -60,6 +60,11 @@ internal static class DebugMcpServer
             Task.FromResult(ProbeThresholdNotifications(args)));
         host.AddTool("probe_dependencies", _ => Task.FromResult(ProbeDependencies()));
         host.AddTool("probe_adapter_installation", _ => Task.FromResult(ProbeAdapterInstallation()));
+        host.AddTool("probe_cli_parsers", _ => Task.FromResult(ProbeCliParsers()));
+        host.AddTool("probe_details_panel", args => InvokeOnUiAsync(() => ProbeDetailsPanel(context, args))
+            .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
+        host.AddTool("probe_display_settings_dialog", args => InvokeOnUiAsync(() => ProbeDisplaySettingsDialog(context, args))
+            .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
         host.AddTool("probe_startup_shortcut", _ => InvokeOnUiAsync(ProbeStartupShortcut)
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
 
@@ -74,6 +79,468 @@ internal static class DebugMcpServer
         _host?.Stop();
         _host = null;
         _uiContext = null;
+    }
+
+    private static JsonObject ProbeCliParsers()
+    {
+        var now = new DateTimeOffset(2026, 11, 27, 15, 0, 0, TimeSpan.Zero);
+
+        // 1. Claude CLI control_response (get_usage)
+        const string claudeJson = """
+        {
+          "type": "control_response",
+          "response": {
+            "subtype": "success",
+            "request_id": "usage_1",
+            "response": {
+              "rate_limits_available": true,
+              "rate_limits": {
+                "five_hour": { "utilization": 42, "resets_at": "2026-11-27T17:30:00Z" },
+                "seven_day": { "utilization": 18, "resets_at": "2026-12-02T00:00:00Z" },
+                "model_scoped": [
+                  { "display_name": "Sonnet", "utilization": 10, "resets_at": "2026-12-02T00:00:00Z" }
+                ]
+              }
+            }
+          }
+        }
+        """;
+        UsageSnapshot claudeSnap = ClaudeUsageProvider.ParseControlUsageResponse(claudeJson);
+        bool claudeOk = claudeSnap.Error is null
+            && claudeSnap.FiveHour is { Utilization: 42, WindowDurationMinutes: 300 }
+            && claudeSnap.Weekly is { Utilization: 18, WindowDurationMinutes: 10080 }
+            && claudeSnap.Windows?.Count == 3;
+
+        // 2. Codex CLI app-server JSON-RPC (account/rateLimits/read)
+        long fiveHourReset = now.AddHours(3).ToUnixTimeSeconds();
+        long weeklyReset = now.AddDays(4).ToUnixTimeSeconds();
+        string codexJson = $$"""
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "result": {
+            "rateLimitsByLimitId": {
+              "codex": {
+                "limitId": "codex",
+                "planType": "pro",
+                "primary": { "usedPercent": 35.5, "resetsAt": {{fiveHourReset}}, "windowDurationMins": 300 },
+                "secondary": { "usedPercent": 64.0, "resetsAt": {{weeklyReset}}, "windowDurationMins": 10080 }
+              }
+            }
+          }
+        }
+        """;
+        UsageSnapshot codexSnap = CodexUsageProvider.ParseRateLimitsRpcResponse(codexJson);
+        UsageSnapshot codexAuthErr = CodexUsageProvider.ParseRateLimitsRpcResponse(
+            "{\"error\":{\"code\":-32600,\"message\":\"codex account authentication required to read rate limits\"},\"id\":2}");
+        bool codexOk = codexSnap.Error is null
+            && codexSnap.FiveHour is { Utilization: 35.5, WindowDurationMinutes: 300 }
+            && codexSnap.Weekly is { Utilization: 64.0, WindowDurationMinutes: 10080 }
+            && codexSnap.Windows?.Count == 2
+            && codexAuthErr.ErrorKind == UsageErrorKind.Auth;
+
+        // 3. Cursor Connect RPC (GetCurrentPeriodUsage)
+        long cycleStart = now.AddDays(-10).ToUnixTimeMilliseconds();
+        long cycleEnd = now.AddDays(20).ToUnixTimeMilliseconds();
+        string cursorJson = $$"""
+        {
+          "billingCycleStart": "{{cycleStart}}",
+          "billingCycleEnd": "{{cycleEnd}}",
+          "planUsage": {
+            "totalPercentUsed": 22.0,
+            "autoPercentUsed": 12.5,
+            "apiPercentUsed": 48.0
+          }
+        }
+        """;
+        UsageSnapshot cursorSnap = CursorUsageProvider.ParseConnectUsageResponse(cursorJson);
+        bool cursorOk = cursorSnap.Error is null
+            && cursorSnap.FiveHour is { Utilization: 12.5 }
+            && cursorSnap.Weekly is { Utilization: 48.0 }
+            && cursorSnap.FiveHour.WindowDurationMinutes is > 40000
+            && cursorSnap.Windows?.Count == 2;
+
+        // 4. Antigravity headless JSON (`agy -p /usage --output-format json`) + ConPTY VT fallback
+        const string agyHeadlessJson = """
+        {
+          "conversation_id": "",
+          "status": "SUCCESS",
+          "response": "Gemini Models\tWeekly Limit Remaining\t77%\t2026-12-03T07:01:55Z\n",
+          "command": {
+            "name": "usage",
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    { "id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.75, "reset_time": "2026-12-04T10:05:33Z" },
+                    { "id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.80, "reset_time": "2026-11-27T18:05:33Z" }
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    { "id": "3p-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z" },
+                    { "id": "3p-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.50, "reset_time": "2026-11-27T17:30:00Z" }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+        """;
+        UsageSnapshot agyJsonSnap = AntigravityUsageProvider.ParsePrintJsonResponse(agyHeadlessJson, now);
+        bool agyJsonOk = agyJsonSnap.Error is null
+            && agyJsonSnap.Windows?.Count == 4
+            && agyJsonSnap.Windows.Select(static w => w.Id).SequenceEqual(new[] { "gemini_weekly", "gemini_5h", "claude_and_gpt_weekly", "claude_and_gpt_5h" })
+            && agyJsonSnap.Windows[2].Metric.ResetsAt is null
+            && agyJsonSnap.FiveHour is { Utilization: 50.0, WindowDurationMinutes: 300 }
+            && agyJsonSnap.FiveHour.ResetsAt is not null
+            && agyJsonSnap.Weekly is { Utilization: 25.0, WindowDurationMinutes: 10080 }
+            && agyJsonSnap.Weekly.ResetsAt is not null;
+
+        // Also test response-text JSON payload with Title-Case group headers and same-line relative resets.
+        const string agyResponseTextJson = """
+        {
+          "status": "SUCCESS",
+          "response": "## Gemini Models\nWeekly Limit Remaining: 77% (resets in 4d 6h)\nFive Hour Limit Remaining: 83% (resets in 2h 15m)\n\n## Claude and GPT Models\nWeekly Limit Remaining: 90% (resets in 5d 1h)\n"
+        }
+        """;
+        UsageSnapshot agyTextJsonSnap = AntigravityUsageProvider.ParsePrintJsonResponse(agyResponseTextJson, now);
+        bool agyTextJsonOk = agyTextJsonSnap.Error is null
+            && agyTextJsonSnap.Windows?.Count == 3
+            && agyTextJsonSnap.FiveHour is { Utilization: 17.0, WindowDurationMinutes: 300 }
+            && agyTextJsonSnap.FiveHour.ResetsAt == now.AddHours(2).AddMinutes(15)
+            && agyTextJsonSnap.Weekly is { Utilization: 23.0, WindowDurationMinutes: 10080 }
+            && agyTextJsonSnap.Weekly.ResetsAt == now.AddDays(4).AddHours(6);
+
+        var vt = new VtScreenBuffer(120, 40);
+        vt.Feed("\x1b[2J\x1b[1;1HModels & Quota\r\n\r\n" +
+            "GEMINI MODELS\r\n" +
+            "  Models within this group: Gemini Flash, Gemini Pro\r\n\r\n" +
+            "  Weekly Limit Remaining\r\n" +
+            "    [████████████████████] 62.50%\r\n" +
+            "    Resets in 3d 4h\r\n\r\n" +
+            "  Five Hour Limit Remaining\r\n" +
+            "    [████████████████████████] 80.00%\r\n" +
+            "    Resets in 2h 15m\r\n\r\n" +
+            "CLAUDE AND GPT MODELS\r\n" +
+            "  Models within this group: Claude Opus, Claude Sonnet, GPT-OSS\r\n\r\n" +
+            "  Weekly Limit Remaining\r\n" +
+            "    [██████████████████████████] 90.00%\r\n" +
+            "    Quota available\r\n\r\n" +
+            "  Five Hour Limit Remaining\r\n" +
+            "    [██████████] 45.00%\r\n" +
+            "    Resets in 1h 30m\r\n");
+        UsageSnapshot agySnap = AntigravityUsageProvider.ParseUsageScreen(vt.GetText(), now);
+        UsageSnapshot agyAuth = AntigravityUsageProvider.ParsePrintJsonResponse(
+            "Authentication required. Please visit the URL to log in:\nhttps://accounts.google.com/o/oauth2/auth", now);
+        bool agyOk = agyJsonOk
+            && agyTextJsonOk
+            && agySnap.Error is null
+            && agySnap.Windows?.Count == 4
+            && agySnap.FiveHour is { Utilization: 55.0, WindowDurationMinutes: 300 }
+            && agySnap.FiveHour.ResetsAt == now.AddHours(1).AddMinutes(30)
+            && agySnap.Weekly is { Utilization: 37.5, WindowDurationMinutes: 10080 }
+            && agySnap.Weekly.ResetsAt == now.AddDays(3).AddHours(4)
+            && agyAuth.ErrorKind == UsageErrorKind.Auth;
+
+        // 5. Grok CLI `grok agent stdio` `_x.ai/billing` JSON-RPC
+        const string grokJson = """
+        {
+          "jsonrpc": "2.0",
+          "id": 2,
+          "result": {
+            "config": {
+              "creditUsagePercent": 23.0,
+              "currentPeriod": {
+                "type": "USAGE_PERIOD_TYPE_WEEKLY",
+                "start": "2026-11-23T13:09:09.131537+00:00",
+                "end": "2026-11-30T13:09:09.131537+00:00"
+              },
+              "billingPeriodStart": "2026-11-23T13:09:09.131537+00:00",
+              "billingPeriodEnd": "2026-11-30T13:09:09.131537+00:00"
+            },
+            "subscription_tier": "SuperGrok Heavy"
+          }
+        }
+        """;
+        UsageSnapshot grokSnap = GrokUsageProvider.ParseBillingRpcResponse(grokJson);
+        UsageSnapshot grokAuthErr = GrokUsageProvider.ParseBillingRpcResponse(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32000,\"message\":\"unauthorized: please login\"}}");
+        bool grokOk = grokSnap.Error is null
+            && grokSnap.FiveHour is { Utilization: 23.0, WindowDurationMinutes: 10080 }
+            && grokSnap.Windows?.Count == 1
+            && grokAuthErr.ErrorKind == UsageErrorKind.Auth;
+
+        // 6. T3 Code pace math & remaining-quota tray badge formatting
+        var aheadMetric = new UsageMetric(80, now.AddHours(4), 300);  // elapsed 20%, used 80% -> Ahead
+        var onMetric = new UsageMetric(50, now.AddMinutes(150), 300); // elapsed 50%, used 50% -> On
+        var underMetric = new UsageMetric(15, now.AddHours(1), 300);  // elapsed 80%, used 15% -> Under
+        (string badge76Text, bool badge76Warn) = IconRenderer.FormatRemainingBadge(UsageFormatting.RemainingPercentExact(24), isError: false);
+        (string badge20Text, bool badge20Warn) = IconRenderer.FormatRemainingBadge(UsageFormatting.RemainingPercentExact(80), isError: false);
+        (string badge0Text, bool badge0Warn) = IconRenderer.FormatRemainingBadge(UsageFormatting.RemainingPercentExact(100), isError: false);
+        (string badge100Text, bool badge100Warn) = IconRenderer.FormatRemainingBadge(UsageFormatting.RemainingPercentExact(0), isError: false);
+        (string badgeErrText, bool badgeErrWarn) = IconRenderer.FormatRemainingBadge(null, isError: true);
+        bool iconBadgeOk = badge76Text == "76" && !badge76Warn
+            && badge20Text == "20" && badge20Warn
+            && badge0Text == "0" && badge0Warn
+            && badge100Text == "100" && !badge100Warn
+            && badgeErrText == "--" && !badgeErrWarn;
+        bool paceOk = UsageFormatting.RemainingPercent(42) == 58
+            && UsageFormatting.PaceRemainingPercent(aheadMetric, now) == 80
+            && UsageFormatting.PaceOf(aheadMetric, now) == LimitPace.Ahead
+            && UsageFormatting.PaceOf(onMetric, now) == LimitPace.On
+            && UsageFormatting.PaceOf(underMetric, now) == LimitPace.Under
+            && iconBadgeOk;
+
+        bool allOk = claudeOk && codexOk && cursorOk && agyOk && grokOk && paceOk;
+        var data = new JsonObject
+        {
+            ["claudeOk"] = claudeOk,
+            ["codexOk"] = codexOk,
+            ["cursorOk"] = cursorOk,
+            ["antigravityJsonOk"] = agyJsonOk,
+            ["antigravityOk"] = agyOk,
+            ["grokOk"] = grokOk,
+            ["paceOk"] = paceOk,
+            ["antigravityWindowCount"] = agySnap.Windows?.Count ?? 0,
+        };
+        return new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() }),
+            ["structuredContent"] = data,
+            ["isError"] = !allOk,
+        };
+    }
+
+    private static JsonObject ProbeDetailsPanel(TrayApplicationContext context, JsonObject args)
+    {
+        bool save = args.TryGetPropertyValue("saveScreenshots", out JsonNode? n) && n?.GetValue<bool>() == true;
+        var now = new DateTimeOffset(2026, 11, 27, 15, 0, 0, TimeSpan.Zero);
+        var sections = new List<DetailsForm.ProviderSection>
+        {
+            new("claude", "Claude Code", Color.FromArgb(217, 119, 87), new[]
+            {
+                new DetailsForm.WindowItem("Session", false, new UsageMetric(42, now.AddHours(2).AddMinutes(15), 300)),
+                new DetailsForm.WindowItem("Weekly", true, new UsageMetric(24, now.AddDays(3).AddHours(6), 10080)),
+            }, null),
+            new("codex", "Codex", Color.FromArgb(64, 140, 255), new[]
+            {
+                new DetailsForm.WindowItem("Session", false, new UsageMetric(78, now.AddHours(3).AddMinutes(40), 300)),
+                new DetailsForm.WindowItem("Weekly", true, new UsageMetric(35, now.AddDays(4).AddHours(12), 10080)),
+            }, null),
+            new("cursor", "Cursor", Color.FromArgb(139, 139, 139), new[]
+            {
+                new DetailsForm.WindowItem("Cursor Models", true, new UsageMetric(18, now.AddDays(19), 43200)),
+                new DetailsForm.WindowItem("Other Models", true, new UsageMetric(62, now.AddDays(19), 43200)),
+            }, null),
+            new("antigravity", "Antigravity", Color.FromArgb(140, 123, 209), new[]
+            {
+                new DetailsForm.WindowItem("Gemini · 5h", false, new UsageMetric(20, now.AddHours(3), 300)),
+                new DetailsForm.WindowItem("Gemini · Weekly", true, new UsageMetric(37.5, now.AddDays(3).AddHours(4), 10080)),
+                new DetailsForm.WindowItem("Claude & GPT · 5h", false, new UsageMetric(55, now.AddHours(1).AddMinutes(30), 300)),
+            }, null),
+            new("grok", "Grok", Color.FromArgb(160, 120, 255), Array.Empty<DetailsForm.WindowItem>(), "Token invalid (401). Please re-login with 'grok login'."),
+        };
+
+        using var form = new DetailsForm();
+        _ = form.Handle;
+        form.UpdateSections(sections);
+
+        int width;
+        int height;
+        string? darkPath = null;
+        string? lightPath = null;
+        string originalTheme = context.CurrentThemeSetting;
+
+        try
+        {
+            SystemTheme.Apply("dark");
+            form.NotifyThemeChanged();
+            using Bitmap darkBmp = form.RenderToBitmap(now);
+            width = darkBmp.Width;
+            height = darkBmp.Height;
+            if (save)
+            {
+                darkPath = Path.Combine(Path.GetTempPath(), "JeekDetailsPanelProbe_dark.png");
+                darkBmp.Save(darkPath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            SystemTheme.Apply("light");
+            form.NotifyThemeChanged();
+            using Bitmap lightBmp = form.RenderToBitmap(now);
+            if (save)
+            {
+                lightPath = Path.Combine(Path.GetTempPath(), "JeekDetailsPanelProbe_light.png");
+                lightBmp.Save(lightPath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        finally
+        {
+            SystemTheme.Apply(originalTheme);
+        }
+
+        bool ok = width > 300 && height > 400 && form.CurrentSections.Count == 5;
+        var data = new JsonObject
+        {
+            ["ok"] = ok,
+            ["sectionCount"] = form.CurrentSections.Count,
+            ["width"] = width,
+            ["height"] = height,
+            ["darkScreenshot"] = darkPath,
+            ["lightScreenshot"] = lightPath,
+        };
+        return new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() }),
+            ["structuredContent"] = data,
+            ["isError"] = !ok,
+        };
+    }
+
+    private static JsonObject ProbeDisplaySettingsDialog(TrayApplicationContext context, JsonObject args)
+    {
+        bool save = args.TryGetPropertyValue("saveScreenshots", out JsonNode? n) && n?.GetValue<bool>() == true;
+
+        // 1. Verify legacy IconMode migration, aggregate Antigravity/Grok migration, and explicit empty-array preservation.
+        AppSettings migratedSingle = AppSettings.FromRoamingJsonForProbe("{\"IconMode\":\"Single\"}");
+        bool singleOk = migratedSingle.ClaudeIcons.SequenceEqual(new[] { "5h" })
+            && migratedSingle.CodexIcons.SequenceEqual(new[] { "5h" })
+            && migratedSingle.CursorIcons.SequenceEqual(new[] { "api" })
+            && migratedSingle.AntigravityIcons.SequenceEqual(new[] { "gemini_5h" })
+            && migratedSingle.GrokIcons.SequenceEqual(new[] { "7d" });
+
+        AppSettings migratedNone = AppSettings.FromRoamingJsonForProbe("{\"IconMode\":\"None\"}");
+        bool noneOk = ProviderIconIds.AllProviders.All(p => migratedNone.GetProviderIcons(p).Count == 0);
+
+        AppSettings explicitEmpty = AppSettings.FromRoamingJsonForProbe(
+            "{\"IconMode\":\"Double\",\"ClaudeIcons\":[],\"CursorIcons\":[\"auto\"],\"AntigravityIcons\":[\"5h\",\"7d\"],\"GrokIcons\":[\"7d\",\"mo\"]}");
+        bool explicitOk = explicitEmpty.ClaudeIcons.Count == 0
+            && explicitEmpty.CursorIcons.SequenceEqual(new[] { "auto" })
+            && explicitEmpty.CodexIcons.SequenceEqual(new[] { "5h", "7d" })
+            && explicitEmpty.AntigravityIcons.SequenceEqual(new[] { "gemini_5h", "gemini_7d", "claude_gpt_5h", "claude_gpt_7d" })
+            && explicitEmpty.GrokIcons.SequenceEqual(new[] { "7d" });
+
+        // 2. Render isolated DisplaySettingsForm offscreen in dark and light themes and verify control wiring.
+        IReadOnlyList<DisplaySettingsForm.ProviderRowConfig> rows = context.BuildDisplaySettingsRows();
+        int width;
+        int height;
+        string? darkPath = null;
+        string? lightPath = null;
+        string originalTheme = context.CurrentThemeSetting;
+
+        static DisplaySettingsForm CreateOffscreenForm(IReadOnlyList<DisplaySettingsForm.ProviderRowConfig> rows)
+        {
+            var form = new DisplaySettingsForm(rows, _ => { })
+            {
+                StartPosition = FormStartPosition.Manual,
+                ShowInTaskbar = false,
+                Location = new Point(-32000, -32000),
+            };
+            form.Show();
+            form.PerformLayout();
+            return form;
+        }
+
+        bool controlsOk = false;
+        bool interactionOk = false;
+        try
+        {
+            SystemTheme.Apply("dark");
+            using (DisplaySettingsForm darkForm = CreateOffscreenForm(rows))
+            {
+                using Bitmap darkBmp = darkForm.RenderToBitmap();
+                width = darkBmp.Width;
+                height = darkBmp.Height;
+                if (save)
+                {
+                    darkPath = Path.Combine(Path.GetTempPath(), "JeekDisplaySettingsProbe_dark.png");
+                    darkBmp.Save(darkPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+
+                var enableClaude = FindNamedChild(darkForm, "Enable_claude") as CheckBox;
+                var claudePrimary = FindNamedChild(darkForm, "Icon_claude_5h") as CheckBox;
+                var claudeSecondary = FindNamedChild(darkForm, "Icon_claude_7d") as CheckBox;
+                var agyGemini5h = FindNamedChild(darkForm, "Icon_antigravity_gemini_5h") as CheckBox;
+                var agyGemini7d = FindNamedChild(darkForm, "Icon_antigravity_gemini_7d") as CheckBox;
+                var agyThird5h = FindNamedChild(darkForm, "Icon_antigravity_claude_gpt_5h") as CheckBox;
+                var agyThird7d = FindNamedChild(darkForm, "Icon_antigravity_claude_gpt_7d") as CheckBox;
+                var grok7d = FindNamedChild(darkForm, "Icon_grok_7d") as CheckBox;
+                var grokMo = FindNamedChild(darkForm, "Icon_grok_mo");
+                var hideAll = FindNamedChild(darkForm, "HideAllIcons") as Button;
+                var showAll = FindNamedChild(darkForm, "ShowAllIcons") as Button;
+
+                controlsOk = enableClaude is not null
+                    && claudePrimary is not null
+                    && claudeSecondary is not null
+                    && agyGemini5h is not null
+                    && agyGemini7d is not null
+                    && agyThird5h is not null
+                    && agyThird7d is not null
+                    && grok7d is not null
+                    && grokMo is null
+                    && hideAll is not null
+                    && showAll is not null;
+
+                if (enableClaude is not null
+                    && claudePrimary is not null
+                    && claudeSecondary is not null
+                    && hideAll is not null
+                    && showAll is not null)
+                {
+                    enableClaude.Checked = false;
+                    bool disabledWhenOff = !claudePrimary.Enabled && !claudeSecondary.Enabled;
+                    enableClaude.Checked = true;
+                    bool enabledWhenOn = claudePrimary.Enabled && claudeSecondary.Enabled;
+                    hideAll.PerformClick();
+                    bool cleared = !claudePrimary.Checked && !claudeSecondary.Checked;
+                    showAll.PerformClick();
+                    bool restoredAll = claudePrimary.Checked && claudeSecondary.Checked;
+                    claudePrimary.Checked = false;
+                    IReadOnlyList<DisplaySettingsForm.ProviderRowResult> captured = darkForm.CaptureResults();
+                    bool capturedOnlySecondary = captured.First(r => r.ProviderId == "claude")
+                        .SelectedIcons.SequenceEqual(new[] { "7d" });
+                    interactionOk = disabledWhenOff && enabledWhenOn && cleared && restoredAll && capturedOnlySecondary;
+                }
+            }
+
+            SystemTheme.Apply("light");
+            using (DisplaySettingsForm lightForm = CreateOffscreenForm(rows))
+            {
+                using Bitmap lightBmp = lightForm.RenderToBitmap();
+                if (save)
+                {
+                    lightPath = Path.Combine(Path.GetTempPath(), "JeekDisplaySettingsProbe_light.png");
+                    lightBmp.Save(lightPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+        }
+        finally
+        {
+            SystemTheme.Apply(originalTheme);
+        }
+
+        bool ok = singleOk && noneOk && explicitOk && controlsOk && interactionOk && width > 250 && height > 150;
+        var data = new JsonObject
+        {
+            ["ok"] = ok,
+            ["singleMigrationOk"] = singleOk,
+            ["noneMigrationOk"] = noneOk,
+            ["explicitEmptyOk"] = explicitOk,
+            ["controlsOk"] = controlsOk,
+            ["interactionOk"] = interactionOk,
+            ["width"] = width,
+            ["height"] = height,
+            ["darkScreenshot"] = darkPath,
+            ["lightScreenshot"] = lightPath,
+        };
+        return new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() }),
+            ["structuredContent"] = data,
+            ["isError"] = !ok,
+        };
     }
 
     private static JsonObject ProbeStartupShortcut()

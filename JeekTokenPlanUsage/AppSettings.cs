@@ -4,16 +4,131 @@ using System.Text.Json.Serialization;
 
 namespace JeekTokenPlanUsage;
 
-/// How many tray icons each enabled provider contributes.
-///   None - no per-provider icons; only the anchor stays visible.
-///   Single - one icon per provider (Claude/Codex/Grok show primary, Cursor shows API);
-///            the tooltip lists both windows on two lines.
-///   Double - separate icons for each window (default).
+/// Legacy icon display mode retained only for one-shot migration from older
+/// settings.json files that stored a global None / Single / Double choice.
 public enum IconDisplayMode
 {
     None = 0,
     Single = 1,
     Double = 2,
+}
+
+/// Canonical icon slot identifiers for each provider's actual quota windows.
+internal static class ProviderIconIds
+{
+    public const string Claude5h = "5h";
+    public const string Claude7d = "7d";
+    public const string Codex5h = "5h";
+    public const string Codex7d = "7d";
+    public const string CursorAuto = "auto";
+    public const string CursorApi = "api";
+    public const string AntigravityGemini5h = "gemini_5h";
+    public const string AntigravityGemini7d = "gemini_7d";
+    public const string AntigravityClaudeGpt5h = "claude_gpt_5h";
+    public const string AntigravityClaudeGpt7d = "claude_gpt_7d";
+    public const string Grok7d = "7d";
+
+    public static readonly IReadOnlyList<string> AllProviders =
+        new[] { "claude", "codex", "cursor", "antigravity", "grok" };
+
+    private static readonly IReadOnlyList<string> ClaudeOptions = new[] { Claude5h, Claude7d };
+    private static readonly IReadOnlyList<string> CodexOptions = new[] { Codex5h, Codex7d };
+    private static readonly IReadOnlyList<string> CursorOptions = new[] { CursorAuto, CursorApi };
+    private static readonly IReadOnlyList<string> AntigravityOptions = new[]
+    {
+        AntigravityGemini5h,
+        AntigravityGemini7d,
+        AntigravityClaudeGpt5h,
+        AntigravityClaudeGpt7d,
+    };
+    private static readonly IReadOnlyList<string> GrokOptions = new[] { Grok7d };
+
+    public static IReadOnlyList<string> OptionsFor(string provider) => provider switch
+    {
+        "claude" => ClaudeOptions,
+        "codex" => CodexOptions,
+        "cursor" => CursorOptions,
+        "antigravity" => AntigravityOptions,
+        "grok" => GrokOptions,
+        _ => throw new ArgumentException($"Unknown provider: {provider}"),
+    };
+
+    public static List<string> DefaultsFor(string provider, IconDisplayMode mode = IconDisplayMode.Double)
+    {
+        IReadOnlyList<string> options = OptionsFor(provider);
+        return mode switch
+        {
+            IconDisplayMode.None => new List<string>(),
+            IconDisplayMode.Single => provider == "cursor"
+                ? new List<string> { CursorApi }
+                : new List<string> { options[0] },
+            _ => new List<string>(options),
+        };
+    }
+
+    /// Normalizes a raw icon-id list to canonical slot order with duplicates
+    /// and unknown ids removed. Expands legacy Antigravity aggregate ids ("5h", "7d")
+    /// to both model-group slots so upgraded settings keep all matching icons.
+    public static List<string> Normalize(string provider, IEnumerable<string>? raw)
+    {
+        IReadOnlyList<string> allowed = OptionsFor(provider);
+        var result = new List<string>(allowed.Count);
+        if (raw is null)
+            return result;
+
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string? item in raw)
+        {
+            string normalized = item?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (provider == "antigravity")
+            {
+                if (normalized == "5h")
+                {
+                    selected.Add(AntigravityGemini5h);
+                    selected.Add(AntigravityClaudeGpt5h);
+                    continue;
+                }
+                if (normalized == "7d")
+                {
+                    selected.Add(AntigravityGemini7d);
+                    selected.Add(AntigravityClaudeGpt7d);
+                    continue;
+                }
+            }
+
+            if (allowed.Contains(normalized, StringComparer.Ordinal))
+                selected.Add(normalized);
+        }
+
+        foreach (string option in allowed)
+        {
+            if (selected.Contains(option))
+                result.Add(option);
+        }
+        return result;
+    }
+
+    public static List<string> ParseStrict(string provider, IEnumerable<string> raw)
+    {
+        IReadOnlyList<string> allowed = OptionsFor(provider);
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string? item in raw)
+        {
+            string normalized = item?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (!allowed.Contains(normalized, StringComparer.Ordinal))
+                throw new ArgumentException(
+                    $"Unsupported icon '{item}' for provider '{provider}'. Allowed: {string.Join(", ", allowed)}.");
+            selected.Add(normalized);
+        }
+
+        var result = new List<string>(allowed.Count);
+        foreach (string option in allowed)
+        {
+            if (selected.Contains(option))
+                result.Add(option);
+        }
+        return result;
+    }
 }
 
 /// How outbound HTTP traffic is routed.
@@ -52,19 +167,24 @@ internal sealed class AppSettings
     private SettingsStorageMode _savedStorageMode = SettingsStorageMode.AppData;
     private MachineSettingsFile _machineBaseline = new();
     private RoamingSettingsFile _roamingBaseline = new();
+    private bool _legacyIconModeNeedsMigration;
 
     public bool ShowClaude { get; set; } = true;
     public bool ShowCodex { get; set; } = true;
     public bool ShowCursor { get; set; } = true;
+    public bool ShowAntigravity { get; set; } = true;
     public bool ShowGrok { get; set; } = true;
+
+    /// Specific tray icon ids shown for each enabled provider.
+    public List<string> ClaudeIcons { get; set; } = ProviderIconIds.DefaultsFor("claude");
+    public List<string> CodexIcons { get; set; } = ProviderIconIds.DefaultsFor("codex");
+    public List<string> CursorIcons { get; set; } = ProviderIconIds.DefaultsFor("cursor");
+    public List<string> AntigravityIcons { get; set; } = ProviderIconIds.DefaultsFor("antigravity");
+    public List<string> GrokIcons { get; set; } = ProviderIconIds.DefaultsFor("grok");
 
     /// Local runtime state: pausing one machine should not pause another
     /// machine when roaming settings are shared.
     public bool Paused { get; set; } = false;
-
-    /// How many icons each enabled provider shows in the tray.
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public IconDisplayMode IconMode { get; set; } = IconDisplayMode.Double;
 
     /// Base polling interval shared by all providers (minutes). Allowed:
     /// 1, 2, 3, 5, 10. Claude's poll may hit the messages-API fallback which
@@ -168,6 +288,58 @@ internal sealed class AppSettings
             ToLocation(mode),
             string.IsNullOrWhiteSpace(customRoot) ? CustomStorageRoot : customRoot.Trim());
 
+    public bool IsProviderEnabled(string provider) => provider switch
+    {
+        "claude" => ShowClaude,
+        "codex" => ShowCodex,
+        "cursor" => ShowCursor,
+        "antigravity" => ShowAntigravity,
+        "grok" => ShowGrok,
+        _ => throw new ArgumentException($"Unknown provider: {provider}"),
+    };
+
+    public void SetProviderEnabled(string provider, bool enabled)
+    {
+        switch (provider)
+        {
+            case "claude": ShowClaude = enabled; break;
+            case "codex": ShowCodex = enabled; break;
+            case "cursor": ShowCursor = enabled; break;
+            case "antigravity": ShowAntigravity = enabled; break;
+            case "grok": ShowGrok = enabled; break;
+            default: throw new ArgumentException($"Unknown provider: {provider}");
+        }
+    }
+
+    public IReadOnlyList<string> GetProviderIcons(string provider) => provider switch
+    {
+        "claude" => ClaudeIcons,
+        "codex" => CodexIcons,
+        "cursor" => CursorIcons,
+        "antigravity" => AntigravityIcons,
+        "grok" => GrokIcons,
+        _ => throw new ArgumentException($"Unknown provider: {provider}"),
+    };
+
+    public void SetProviderIcons(string provider, IEnumerable<string>? icons)
+    {
+        List<string> normalized = ProviderIconIds.Normalize(provider, icons);
+        switch (provider)
+        {
+            case "claude": ClaudeIcons = normalized; break;
+            case "codex": CodexIcons = normalized; break;
+            case "cursor": CursorIcons = normalized; break;
+            case "antigravity": AntigravityIcons = normalized; break;
+            case "grok": GrokIcons = normalized; break;
+            default: throw new ArgumentException($"Unknown provider: {provider}");
+        }
+    }
+
+    public IReadOnlyList<string> GetEffectiveProviderIcons(string provider) =>
+        IsProviderEnabled(provider)
+            ? GetProviderIcons(provider)
+            : Array.Empty<string>();
+
     /// Build the proxy URI from the custom fields, or null when they don't form
     /// a usable proxy (empty host / out-of-range port) so the caller falls back
     /// to a direct connection rather than throwing.
@@ -247,6 +419,7 @@ internal sealed class AppSettings
                 ShowClaude = ClaudeUsageProvider.HasLocalCredentials(),
                 ShowCodex = CodexUsageProvider.HasLocalCredentials(),
                 ShowCursor = CursorUsageProvider.HasLocalCredentials(),
+                ShowAntigravity = AntigravityUsageProvider.HasLocalCredentials(),
                 ShowGrok = GrokUsageProvider.HasLocalCredentials(),
             };
         }
@@ -288,6 +461,7 @@ internal sealed class AppSettings
             Log.Warn("Settings reload skipped: roaming settings are unreadable or invalid.");
             return false;
         }
+        NormalizeRoamingFile(roaming);
         bool changed = JsonSettingsFile.Serialize(roaming) != JsonSettingsFile.Serialize(RoamingSettingsFile.From(this));
         _roamingBaseline = JsonSettingsFile.Clone(roaming);
         if (changed)
@@ -351,6 +525,7 @@ internal sealed class AppSettings
         if (!moveFiles && !leavingPortable)
         {
             // Use the destination's settings without copying the previous preferences over it.
+            NormalizeRoamingFile(destinationSettings!);
             ApplyRoamingSettings(destinationSettings!);
             _roamingBaseline = JsonSettingsFile.Clone(destinationSettings!);
             if (!SaveMachine()) throw new IOException("Could not save the storage location.");
@@ -370,7 +545,7 @@ internal sealed class AppSettings
     {
         bool machineSaved = SaveMachine();
         bool roamingSaved = JsonSettingsFile.TryMergeAndWrite(_roamingSettingsPath, _roamingBaseline,
-            RoamingSettingsFile.From(this), static _ => { }, !File.Exists(_roamingSettingsPath), out RoamingSettingsFile merged);
+            RoamingSettingsFile.From(this), NormalizeRoamingFile, !File.Exists(_roamingSettingsPath), out RoamingSettingsFile merged);
         if (roamingSaved) _roamingBaseline = merged;
         if (!machineSaved || !roamingSaved) Log.Warn("Could not persist all settings files.");
         return machineSaved && roamingSaved;
@@ -414,8 +589,29 @@ internal sealed class AppSettings
         ShowClaude = roaming.ShowClaude;
         ShowCodex = roaming.ShowCodex;
         ShowCursor = roaming.ShowCursor;
+        ShowAntigravity = roaming.ShowAntigravity;
         ShowGrok = roaming.ShowGrok;
-        IconMode = roaming.IconMode;
+
+        IconDisplayMode fallbackMode = roaming.IconMode ?? IconDisplayMode.Double;
+        List<string> claudeIcons = ResolveIcons("claude", roaming.ClaudeIcons, fallbackMode);
+        List<string> codexIcons = ResolveIcons("codex", roaming.CodexIcons, fallbackMode);
+        List<string> cursorIcons = ResolveIcons("cursor", roaming.CursorIcons, fallbackMode);
+        List<string> antigravityIcons = ResolveIcons("antigravity", roaming.AntigravityIcons, fallbackMode);
+        List<string> grokIcons = ResolveIcons("grok", roaming.GrokIcons, fallbackMode);
+
+        _legacyIconModeNeedsMigration = roaming.IconMode.HasValue
+            || IconListChanged(roaming.ClaudeIcons, claudeIcons)
+            || IconListChanged(roaming.CodexIcons, codexIcons)
+            || IconListChanged(roaming.CursorIcons, cursorIcons)
+            || IconListChanged(roaming.AntigravityIcons, antigravityIcons)
+            || IconListChanged(roaming.GrokIcons, grokIcons);
+
+        ClaudeIcons = claudeIcons;
+        CodexIcons = codexIcons;
+        CursorIcons = cursorIcons;
+        AntigravityIcons = antigravityIcons;
+        GrokIcons = grokIcons;
+
         PollMinutes = roaming.PollMinutes;
         Language = roaming.Language;
         Theme = NormalizeTheme(roaming.Theme);
@@ -423,6 +619,25 @@ internal sealed class AppSettings
         ClaudePollMinutes = roaming.ClaudePollMinutes;
         AutoUpdate = roaming.AutoUpdate;
         DisableMirrorDownload = roaming.DisableMirrorDownload;
+    }
+
+    private static bool IconListChanged(List<string>? configured, List<string> normalized) =>
+        configured is null || !configured.SequenceEqual(normalized, StringComparer.Ordinal);
+
+    private static List<string> ResolveIcons(string provider, List<string>? configured, IconDisplayMode fallbackMode) =>
+        configured is null
+            ? ProviderIconIds.DefaultsFor(provider, fallbackMode)
+            : ProviderIconIds.Normalize(provider, configured);
+
+    private static void NormalizeRoamingFile(RoamingSettingsFile roaming)
+    {
+        IconDisplayMode fallbackMode = roaming.IconMode ?? IconDisplayMode.Double;
+        roaming.ClaudeIcons = ResolveIcons("claude", roaming.ClaudeIcons, fallbackMode);
+        roaming.CodexIcons = ResolveIcons("codex", roaming.CodexIcons, fallbackMode);
+        roaming.CursorIcons = ResolveIcons("cursor", roaming.CursorIcons, fallbackMode);
+        roaming.AntigravityIcons = ResolveIcons("antigravity", roaming.AntigravityIcons, fallbackMode);
+        roaming.GrokIcons = ResolveIcons("grok", roaming.GrokIcons, fallbackMode);
+        roaming.IconMode = null;
     }
 
     private void ApplyMachineSettings(MachineSettingsFile machine)
@@ -475,6 +690,11 @@ internal sealed class AppSettings
             ClaudePollMinutes = 0;
             changed = true;
         }
+        if (_legacyIconModeNeedsMigration)
+        {
+            _legacyIconModeNeedsMigration = false;
+            changed = true;
+        }
         return changed;
     }
 
@@ -483,6 +703,18 @@ internal sealed class AppSettings
         string Normalize(string path) =>
             Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         return string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// Parses a roaming settings JSON payload into an isolated AppSettings instance
+    /// (with legacy IconMode migration applied) for Debug MCP verification.
+    internal static AppSettings FromRoamingJsonForProbe(string json)
+    {
+        RoamingSettingsFile roaming = JsonSerializer.Deserialize<RoamingSettingsFile>(
+            json, JsonSettingsFile.JsonOptions) ?? new RoamingSettingsFile();
+        var settings = new AppSettings();
+        settings.ApplyRoamingSettings(roaming);
+        settings.NormalizeLegacyFields();
+        return settings;
     }
 
     private sealed class MachineSettingsFile
@@ -506,10 +738,18 @@ internal sealed class AppSettings
         public bool ShowClaude { get; set; } = true;
         public bool ShowCodex { get; set; } = true;
         public bool ShowCursor { get; set; } = true;
+        public bool ShowAntigravity { get; set; } = true;
         public bool ShowGrok { get; set; } = true;
 
+        public List<string>? ClaudeIcons { get; set; }
+        public List<string>? CodexIcons { get; set; }
+        public List<string>? CursorIcons { get; set; }
+        public List<string>? AntigravityIcons { get; set; }
+        public List<string>? GrokIcons { get; set; }
+
         [JsonConverter(typeof(JsonStringEnumConverter))]
-        public IconDisplayMode IconMode { get; set; } = IconDisplayMode.Double;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IconDisplayMode? IconMode { get; set; }
         public int PollMinutes { get; set; } = 5;
         public string Language { get; set; } = "";
         public string Theme { get; set; } = "system";
@@ -523,8 +763,14 @@ internal sealed class AppSettings
             ShowClaude = settings.ShowClaude,
             ShowCodex = settings.ShowCodex,
             ShowCursor = settings.ShowCursor,
+            ShowAntigravity = settings.ShowAntigravity,
             ShowGrok = settings.ShowGrok,
-            IconMode = settings.IconMode,
+            ClaudeIcons = ProviderIconIds.Normalize("claude", settings.ClaudeIcons),
+            CodexIcons = ProviderIconIds.Normalize("codex", settings.CodexIcons),
+            CursorIcons = ProviderIconIds.Normalize("cursor", settings.CursorIcons),
+            AntigravityIcons = ProviderIconIds.Normalize("antigravity", settings.AntigravityIcons),
+            GrokIcons = ProviderIconIds.Normalize("grok", settings.GrokIcons),
+            IconMode = null,
             PollMinutes = settings.PollMinutes,
             Language = settings.Language,
             Theme = settings.Theme,

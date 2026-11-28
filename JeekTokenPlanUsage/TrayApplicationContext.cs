@@ -41,6 +41,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private readonly ClaudeUsageProvider _claude = new();
     private readonly CodexUsageProvider _codex = new();
     private readonly CursorUsageProvider _cursor = new();
+    private readonly AntigravityUsageProvider _antigravity = new();
     private readonly GrokUsageProvider _grok = new();
 
     // Stable GUIDs for every tray icon. Required so Windows 11's drag-to-reorder
@@ -54,18 +55,23 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private static readonly Guid CodexSecondaryGuid = new("1d7bd7f9-da62-4c65-8127-a198d80fbe96");
     private static readonly Guid CursorPrimaryGuid = new("34c0a3e5-d659-4612-bfb0-8c9470d65304");
     private static readonly Guid CursorSecondaryGuid = new("39ce63d9-34ad-4ccc-85ee-4a97070cc2aa");
+    private static readonly Guid AntigravityGemini5hGuid = new("6c4d9e1a-2f8b-4a53-9d1e-7a3b5c8f2104");
+    private static readonly Guid AntigravityGeminiWeeklyGuid = new("7d5e0f2b-3a9c-4b64-ae2f-8b4c6d9a3215");
+    private static readonly Guid AntigravityThirdParty5hGuid = new("8e6f1a3c-4b0d-4c75-bf3a-9c5d7e0b4326");
+    private static readonly Guid AntigravityThirdPartyWeeklyGuid = new("9f7a2b4d-5c1e-4d86-c04b-ad6e8f1c5437");
     private static readonly Guid GrokPrimaryGuid = new("a8e4f2c1-7b3d-4e9a-9c1f-2d6b8a5e0f41");
-    private static readonly Guid GrokSecondaryGuid = new("b9f5a3d2-8c4e-5f0b-ad2e-3e7c9b6f1052");
     private static readonly Color AnchorFrameColor = Color.FromArgb(100, 100, 100);
 
     private readonly ProviderIcons _claudeIcons;
     private readonly ProviderIcons _codexIcons;
     private readonly ProviderIcons _cursorIcons;
+    private readonly ProviderIcons _antigravityIcons;
     private readonly ProviderIcons _grokIcons;
 
     private readonly WinTimer _claudeTimer;
     private readonly WinTimer _codexTimer;
     private readonly WinTimer _cursorTimer;
+    private readonly WinTimer _antigravityTimer;
     private readonly WinTimer _grokTimer;
 
     private readonly AppSettings _settings;
@@ -76,6 +82,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private readonly SystemChangeListener _systemChangeListener;
     private readonly SynchronizationContext? _uiContext;
     private AboutForm? _aboutForm;
+    private DisplaySettingsForm? _displaySettingsForm;
 
     // Track when each provider was last polled, so a wake/unlock event can skip
     // providers whose data is still fresh (within one base poll interval). This
@@ -83,11 +90,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private DateTimeOffset _claudeLastPollAt = DateTimeOffset.MinValue;
     private DateTimeOffset _codexLastPollAt = DateTimeOffset.MinValue;
     private DateTimeOffset _cursorLastPollAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _antigravityLastPollAt = DateTimeOffset.MinValue;
     private DateTimeOffset _grokLastPollAt = DateTimeOffset.MinValue;
 
     private UsageSnapshot? _claudeSnap;
     private UsageSnapshot? _codexSnap;
     private UsageSnapshot? _cursorSnap;
+    private UsageSnapshot? _antigravitySnap;
     private UsageSnapshot? _grokSnap;
 
     private int _baseIntervalMs;
@@ -95,6 +104,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private int _claudeFastPollsRemaining;
     private string _claudeAuthCredentialSignature = string.Empty;
     private string _codexAuthCredentialSignature = string.Empty;
+    private string _antigravityAuthCredentialSignature = string.Empty;
     private string _grokAuthCredentialSignature = string.Empty;
     private UsageSnapshot? _claudeLastSuccessfulSnap;
 
@@ -108,6 +118,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private bool _codexIdlePaused;
     private int _codexRetryCount;
     private bool _cursorBusy;
+    private bool _antigravityBusy;
+    private bool _antigravityAuthPaused;
+    private bool _antigravityAuthNotified;
+    private bool _antigravityIdlePaused;
+    private int _antigravityRetryCount;
     private bool _grokBusy;
     private bool _grokAuthPaused;
     private bool _grokAuthNotified;
@@ -123,14 +138,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private ToolStripMenuItem _pauseItem = null!;
     private ToolStripMenuItem _refreshItem = null!;
     private ToolStripMenuItem _startupItem = null!;
-    private ToolStripMenuItem _showClaudeItem = null!;
-    private ToolStripMenuItem _showCodexItem = null!;
-    private ToolStripMenuItem _showCursorItem = null!;
-    private ToolStripMenuItem _showGrokItem = null!;
-    private ToolStripMenuItem _iconDisplayParent = null!;
+    private ToolStripMenuItem _displaySettingsItem = null!;
     private ToolStripMenuItem _intervalParent = null!;
     private ToolStripMenuItem _themeItem = null!;
     internal bool IsDarkTheme => Application.IsDarkModeEnabled;
+    internal string CurrentThemeSetting => _settings.Theme;
 
     private ToolStripMenuItem _languageItem = null!;
     private ToolStripMenuItem _languageAutoItem = null!;
@@ -171,59 +183,75 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         // the shorter window uses the brighter shade, the longer one the deeper shade.
         Func<bool> notifyEnabled = () => _settings.EnableThresholdNotifications;
         Action onLeftClick = HandleLeftClick;
+        Func<string, string, bool> fallbackNotify = ShowFallbackNotification;
 
         _claudeIcons = new ProviderIcons(
             "Claude",
-            new WindowSpec(Color.FromArgb(255, 146, 48), "5h", LongDate: false),
-            new WindowSpec(Color.FromArgb(198, 93, 20), Strings.Tray_WeeklyLabel, LongDate: true),
-            SingleModeWindow.Primary,
-            ClaudePrimaryGuid,
-            ClaudeSecondaryGuid,
+            new[]
+            {
+                new IconSlotSpec(ProviderIconIds.Claude5h, new WindowSpec(Color.FromArgb(255, 146, 48), "5h", LongDate: false), ClaudePrimaryGuid, static s => s.FiveHour),
+                new IconSlotSpec(ProviderIconIds.Claude7d, new WindowSpec(Color.FromArgb(198, 93, 20), Strings.Tray_WeeklyLabel, LongDate: true), ClaudeSecondaryGuid, static s => s.Weekly),
+            },
             menu,
             notifyEnabled,
-            onLeftClick
+            onLeftClick,
+            fallbackNotify
         );
         _codexIcons = new ProviderIcons(
             "Codex",
-            new WindowSpec(Color.FromArgb(64, 140, 255), "5h", LongDate: false),
-            new WindowSpec(Color.FromArgb(30, 85, 200), Strings.Tray_WeeklyLabel, LongDate: true),
-            SingleModeWindow.Primary,
-            CodexPrimaryGuid,
-            CodexSecondaryGuid,
+            new[]
+            {
+                new IconSlotSpec(ProviderIconIds.Codex5h, new WindowSpec(Color.FromArgb(64, 140, 255), "5h", LongDate: false), CodexPrimaryGuid, static s => s.FiveHour),
+                new IconSlotSpec(ProviderIconIds.Codex7d, new WindowSpec(Color.FromArgb(30, 85, 200), Strings.Tray_WeeklyLabel, LongDate: true), CodexSecondaryGuid, static s => s.Weekly),
+            },
             menu,
             notifyEnabled,
-            onLeftClick
+            onLeftClick,
+            fallbackNotify
         );
         // Cursor's brand mark is monochrome with a slight cool cast; we use a light
         // and a deep cool slate. Avoid going near pure black — it disappears on
         // dark taskbars. Both pools reset on the monthly billing cycle, so both
-        // use the long (MM-dd) date format. In single-icon mode we surface API
-        // (the paid pool) since Auto rarely runs out for most plans.
+        // use the long (MM-dd) date format.
         _cursorIcons = new ProviderIcons(
             "Cursor",
-            new WindowSpec(Color.FromArgb(170, 175, 190), "Auto", LongDate: true),
-            new WindowSpec(Color.FromArgb(85, 95, 120), "API", LongDate: true),
-            SingleModeWindow.Secondary,
-            CursorPrimaryGuid,
-            CursorSecondaryGuid,
+            new[]
+            {
+                new IconSlotSpec(ProviderIconIds.CursorAuto, new WindowSpec(Color.FromArgb(170, 175, 190), "Auto", LongDate: true), CursorPrimaryGuid, static s => s.FiveHour),
+                new IconSlotSpec(ProviderIconIds.CursorApi, new WindowSpec(Color.FromArgb(85, 95, 120), "API", LongDate: true), CursorSecondaryGuid, static s => s.Weekly),
+            },
             menu,
             notifyEnabled,
-            onLeftClick
+            onLeftClick,
+            fallbackNotify
         );
-        // Grok / xAI brand leans black-and-white; we use a violet pair so it stays
-        // distinct from Claude (orange), Codex (blue), and Cursor (slate). Weekly
-        // SuperGrok pool + monthly included credits both use long date format.
-        // In single-icon mode surface the weekly pool (the SuperGrok shared quota).
+        // Antigravity exposes 4 distinct quota buckets across two model groups:
+        // Gemini (lavender / deep indigo) and Claude & GPT (bright / deep teal).
+        _antigravityIcons = new ProviderIcons(
+            "Antigravity",
+            new[]
+            {
+                new IconSlotSpec(ProviderIconIds.AntigravityGemini5h, new WindowSpec(Color.FromArgb(140, 123, 209), "Gemini 5h", LongDate: false), AntigravityGemini5hGuid, static s => FindWindowMetric(s, "gemini_5h")),
+                new IconSlotSpec(ProviderIconIds.AntigravityGemini7d, new WindowSpec(Color.FromArgb(95, 82, 165), "Gemini " + Strings.Tray_WeeklyLabel, LongDate: true), AntigravityGeminiWeeklyGuid, static s => FindWindowMetric(s, "gemini_weekly")),
+                new IconSlotSpec(ProviderIconIds.AntigravityClaudeGpt5h, new WindowSpec(Color.FromArgb(64, 196, 170), "Claude/GPT 5h", LongDate: false), AntigravityThirdParty5hGuid, static s => FindWindowMetric(s, "claude_and_gpt_5h")),
+                new IconSlotSpec(ProviderIconIds.AntigravityClaudeGpt7d, new WindowSpec(Color.FromArgb(36, 142, 122), "Claude/GPT " + Strings.Tray_WeeklyLabel, LongDate: true), AntigravityThirdPartyWeeklyGuid, static s => FindWindowMetric(s, "claude_and_gpt_weekly")),
+            },
+            menu,
+            notifyEnabled,
+            onLeftClick,
+            fallbackNotify
+        );
+        // Grok / xAI has a single unified weekly quota pool.
         _grokIcons = new ProviderIcons(
             "Grok",
-            new WindowSpec(Color.FromArgb(160, 120, 255), "7d", LongDate: true),
-            new WindowSpec(Color.FromArgb(100, 70, 180), "Mo", LongDate: true),
-            SingleModeWindow.Primary,
-            GrokPrimaryGuid,
-            GrokSecondaryGuid,
+            new[]
+            {
+                new IconSlotSpec(ProviderIconIds.Grok7d, new WindowSpec(Color.FromArgb(160, 120, 255), "7d", LongDate: true), GrokPrimaryGuid, static s => s.FiveHour),
+            },
             menu,
             notifyEnabled,
-            onLeftClick
+            onLeftClick,
+            fallbackNotify
         );
 
         _anchorIcon = IconRenderer.Render(AnchorFrameColor, null, isError: true, placeholder: "T");
@@ -254,10 +282,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
 
-        _claudeIcons.ApplyMode(EffectiveMode(_settings.ShowClaude));
-        _codexIcons.ApplyMode(EffectiveMode(_settings.ShowCodex));
-        _cursorIcons.ApplyMode(EffectiveMode(_settings.ShowCursor));
-        _grokIcons.ApplyMode(EffectiveMode(_settings.ShowGrok));
+        ApplyAllProviderIcons();
         UpdateAnchor();
         _taskbarWidget.Visible = _settings.ShowTaskbarWidget;
 
@@ -270,10 +295,12 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _cursorTimer = new WinTimer { Interval = _baseIntervalMs };
         _cursorTimer.Tick += async (_, _) => await RefreshCursorAsync();
 
+        _antigravityTimer = new WinTimer { Interval = _baseIntervalMs };
+        _antigravityTimer.Tick += async (_, _) => await RefreshAntigravityAsync();
+
         _grokTimer = new WinTimer { Interval = _baseIntervalMs };
         _grokTimer.Tick += async (_, _) => await RefreshGrokAsync();
 
-        WireIconDisplayMenu();
         WireIntervalMenu();
         WireLanguageMenu();
         WireStorageMenu();
@@ -301,6 +328,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 _ = RefreshCodexAsync(force: true);
             if (_settings.ShowCursor)
                 _ = RefreshCursorAsync();
+            if (_settings.ShowAntigravity)
+                _ = RefreshAntigravityAsync(force: true);
             if (_settings.ShowGrok)
                 _ = RefreshGrokAsync(force: true);
         }
@@ -313,71 +342,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _startupItem.Checked = next;
         };
 
-        _showClaudeItem.Checked = _settings.ShowClaude;
-        _showClaudeItem.Click += async (_, _) =>
-        {
-            bool next = !_showClaudeItem.Checked;
-            _settings.ShowClaude = next;
-            _settings.Save();
-            _showClaudeItem.Checked = next;
-            _claudeIcons.ApplyMode(EffectiveMode(next));
-            if (!next)
-                ResetClaudeAuthState();
-            ApplyTimers();
-            UpdateAnchor();
-            UpdateWidget();
-            if (next)
-                await RefreshClaudeAsync(force: true);
-        };
-
-        _showCodexItem.Checked = _settings.ShowCodex;
-        _showCodexItem.Click += async (_, _) =>
-        {
-            bool next = !_showCodexItem.Checked;
-            _settings.ShowCodex = next;
-            _settings.Save();
-            _showCodexItem.Checked = next;
-            _codexIcons.ApplyMode(EffectiveMode(next));
-            if (!next)
-                ResetCodexAuthState();
-            ApplyTimers();
-            UpdateAnchor();
-            UpdateWidget();
-            if (next)
-                await RefreshCodexAsync(force: true);
-        };
-
-        _showCursorItem.Checked = _settings.ShowCursor;
-        _showCursorItem.Click += async (_, _) =>
-        {
-            bool next = !_showCursorItem.Checked;
-            _settings.ShowCursor = next;
-            _settings.Save();
-            _showCursorItem.Checked = next;
-            _cursorIcons.ApplyMode(EffectiveMode(next));
-            ApplyTimers();
-            UpdateAnchor();
-            UpdateWidget();
-            if (next)
-                await RefreshCursorAsync();
-        };
-
-        _showGrokItem.Checked = _settings.ShowGrok;
-        _showGrokItem.Click += async (_, _) =>
-        {
-            bool next = !_showGrokItem.Checked;
-            _settings.ShowGrok = next;
-            _settings.Save();
-            _showGrokItem.Checked = next;
-            _grokIcons.ApplyMode(EffectiveMode(next));
-            if (!next)
-                ResetGrokAuthState();
-            ApplyTimers();
-            UpdateAnchor();
-            UpdateWidget();
-            if (next)
-                await RefreshGrokAsync(force: true);
-        };
+        _displaySettingsItem.Click += (_, _) => ShowDisplaySettings();
 
         _notifyItem.Checked = _settings.EnableThresholdNotifications;
         _notifyItem.Click += (_, _) =>
@@ -445,6 +410,118 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     {
         using var about = new AboutForm();
         about.ShowDialog();
+    }
+
+    internal void ShowDisplaySettings()
+    {
+        if (_disposed)
+            return;
+        if (_displaySettingsForm is { IsDisposed: false })
+        {
+            _displaySettingsForm.Activate();
+            return;
+        }
+
+        _displaySettingsForm = new DisplaySettingsForm(
+            BuildDisplaySettingsRows(),
+            results => _ = ApplyDisplaySettingsAsync(results));
+        _displaySettingsForm.FormClosed += (_, _) => _displaySettingsForm = null;
+        _displaySettingsForm.Show();
+        _displaySettingsForm.Activate();
+    }
+
+    internal IReadOnlyList<DisplaySettingsForm.ProviderRowConfig> BuildDisplaySettingsRows()
+    {
+        return new[]
+        {
+            BuildRow("claude", "Claude", _claudeIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
+            BuildRow("codex", "Codex", _codexIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
+            BuildRow("cursor", "Cursor", _cursorIcons, new[] { Strings.IconLabel_CursorAuto, Strings.IconLabel_CursorApi }),
+            BuildRow("antigravity", "Antigravity", _antigravityIcons, new[]
+            {
+                Strings.IconLabel_Gemini5h,
+                Strings.IconLabel_GeminiWeekly,
+                Strings.IconLabel_ClaudeGpt5h,
+                Strings.IconLabel_ClaudeGptWeekly,
+            }),
+            BuildRow("grok", "Grok", _grokIcons, new[] { Strings.IconLabel_Weekly }),
+        };
+
+        DisplaySettingsForm.ProviderRowConfig BuildRow(
+            string id,
+            string displayName,
+            ProviderIcons icons,
+            IReadOnlyList<string> labels)
+        {
+            IReadOnlyList<string> selected = _settings.GetProviderIcons(id);
+            var options = new List<DisplaySettingsForm.IconOption>(icons.SlotCount);
+            for (int i = 0; i < icons.SlotCount; i++)
+            {
+                IconSlotSpec slot = icons.GetSlotSpec(i);
+                options.Add(new DisplaySettingsForm.IconOption(
+                    slot.Id,
+                    labels[i],
+                    slot.Spec.Bg,
+                    selected.Contains(slot.Id, StringComparer.Ordinal)));
+            }
+            return new DisplaySettingsForm.ProviderRowConfig(
+                id,
+                displayName,
+                _settings.IsProviderEnabled(id),
+                options);
+        }
+    }
+
+    private async Task ApplyDisplaySettingsAsync(IReadOnlyList<DisplaySettingsForm.ProviderRowResult> results)
+    {
+        if (_disposed)
+            return;
+
+        bool prevClaude = _settings.ShowClaude;
+        bool prevCodex = _settings.ShowCodex;
+        bool prevCursor = _settings.ShowCursor;
+        bool prevAntigravity = _settings.ShowAntigravity;
+        bool prevGrok = _settings.ShowGrok;
+
+        foreach (DisplaySettingsForm.ProviderRowResult row in results)
+        {
+            _settings.SetProviderEnabled(row.ProviderId, row.Enabled);
+            _settings.SetProviderIcons(row.ProviderId, row.SelectedIcons);
+        }
+
+        _settings.Save();
+
+        if (prevClaude && !_settings.ShowClaude)
+            ResetClaudeAuthState();
+        if (prevCodex && !_settings.ShowCodex)
+            ResetCodexAuthState();
+        if (prevAntigravity && !_settings.ShowAntigravity)
+            ResetAntigravityAuthState();
+        if (prevGrok && !_settings.ShowGrok)
+            ResetGrokAuthState();
+
+        ApplyAllProviderIcons();
+        ApplyTimers();
+        UpdateAnchor();
+        UpdateWidget();
+        RefreshDetailsIfVisible();
+
+        if (_paused)
+            return;
+
+        var tasks = new List<Task>();
+        if (!prevClaude && _settings.ShowClaude)
+            tasks.Add(RefreshClaudeAsync(force: true));
+        if (!prevCodex && _settings.ShowCodex)
+            tasks.Add(RefreshCodexAsync(force: true));
+        if (!prevCursor && _settings.ShowCursor)
+            tasks.Add(RefreshCursorAsync());
+        if (!prevAntigravity && _settings.ShowAntigravity)
+            tasks.Add(RefreshAntigravityAsync(force: true));
+        if (!prevGrok && _settings.ShowGrok)
+            tasks.Add(RefreshGrokAsync(force: true));
+        if (tasks.Count > 0)
+            await Task.WhenAll(tasks);
     }
 
     private static void OpenLogFile()
@@ -563,20 +640,18 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _claudeRetryCount = 0;
         _claudeFastPollsRemaining = 0;
         _codexRetryCount = 0;
+        _antigravityRetryCount = 0;
         _grokRetryCount = 0;
         _claudeTimer.Interval = _baseIntervalMs;
         _codexTimer.Interval = _baseIntervalMs;
         _cursorTimer.Interval = _baseIntervalMs;
+        _antigravityTimer.Interval = _baseIntervalMs;
         _grokTimer.Interval = _baseIntervalMs;
 
         _pauseItem.Checked = _paused;
         _refreshItem.Enabled = !_paused;
         _checkUpdateItem.Enabled = !_paused;
         _startupItem.Checked = _settings.RunAtStartup;
-        _showClaudeItem.Checked = _settings.ShowClaude;
-        _showCodexItem.Checked = _settings.ShowCodex;
-        _showCursorItem.Checked = _settings.ShowCursor;
-        _showGrokItem.Checked = _settings.ShowGrok;
         _notifyItem.Checked = _settings.EnableThresholdNotifications;
         _widgetItem.Checked = _settings.ShowTaskbarWidget;
         _autoUpdateItem.Checked = _settings.AutoUpdate;
@@ -591,10 +666,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             RelocalizeMenu();
         }
 
-        _claudeIcons.ApplyMode(EffectiveMode(_settings.ShowClaude));
-        _codexIcons.ApplyMode(EffectiveMode(_settings.ShowCodex));
-        _cursorIcons.ApplyMode(EffectiveMode(_settings.ShowCursor));
-        _grokIcons.ApplyMode(EffectiveMode(_settings.ShowGrok));
+        ApplyAllProviderIcons();
         ApplyPausedVisuals();
         ApplyTimers();
         if (_settings.AutoUpdate && !_paused)
@@ -603,17 +675,14 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _updateTimer.Stop();
         UpdateAnchor();
         UpdateWidget();
+        RefreshDetailsIfVisible();
 
         if (!_paused)
-            _ = RefreshAllAsync(forceClaude: true, forceCodex: true, forceGrok: true);
+            _ = RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
     }
 
     private void UpdateMenuChecks()
     {
-        foreach (ToolStripItem raw in _iconDisplayParent.DropDownItems)
-            if (raw is ToolStripMenuItem item && item.Tag is IconDisplayMode mode)
-                item.Checked = mode == _settings.IconMode;
-
         foreach (ToolStripItem raw in _intervalParent.DropDownItems)
             if (raw is ToolStripMenuItem item && item.Tag is int minutes)
                 item.Checked = minutes == _settings.PollMinutes;
@@ -647,6 +716,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             form.Invalidate(true);
         }
         _detailsForm.NotifyThemeChanged();
+        _displaySettingsForm?.NotifyThemeChanged();
         _taskbarWidget.NotifyThemeChanged();
     }
 
@@ -681,22 +751,25 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             bool refreshClaude = _settings.ShowClaude && now - _claudeLastPollAt >= window;
             bool refreshCodex = _settings.ShowCodex && now - _codexLastPollAt >= window;
             bool refreshCursor = _settings.ShowCursor && now - _cursorLastPollAt >= window;
+            bool refreshAntigravity = _settings.ShowAntigravity && now - _antigravityLastPollAt >= window;
             bool refreshGrok = _settings.ShowGrok && now - _grokLastPollAt >= window;
 
-            if (!refreshClaude && !refreshCodex && !refreshCursor && !refreshGrok)
+            if (!refreshClaude && !refreshCodex && !refreshCursor && !refreshAntigravity && !refreshGrok)
             {
                 Log.Info($"Skipping refresh on {reason}; all providers polled within base interval");
                 return;
             }
 
             Log.Info(
-                $"Forcing refresh on {reason} (claude={refreshClaude}, codex={refreshCodex}, cursor={refreshCursor}, grok={refreshGrok})");
+                $"Forcing refresh on {reason} (claude={refreshClaude}, codex={refreshCodex}, cursor={refreshCursor}, antigravity={refreshAntigravity}, grok={refreshGrok})");
             if (refreshClaude)
                 _ = RefreshClaudeAsync(force: true);
             if (refreshCodex)
                 _ = RefreshCodexAsync(force: true);
             if (refreshCursor)
                 _ = RefreshCursorAsync();
+            if (refreshAntigravity)
+                _ = RefreshAntigravityAsync(force: true);
             if (refreshGrok)
                 _ = RefreshGrokAsync(force: true);
         }, null);
@@ -709,15 +782,44 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _taskbarWidget.NotifyDisplayChanged();
     }
 
+    private void ApplyAllProviderIcons()
+    {
+        ApplyProviderIcons("claude", _claudeIcons);
+        ApplyProviderIcons("codex", _codexIcons);
+        ApplyProviderIcons("cursor", _cursorIcons);
+        ApplyProviderIcons("antigravity", _antigravityIcons);
+        ApplyProviderIcons("grok", _grokIcons);
+    }
+
+    private void ApplyProviderIcons(string provider, ProviderIcons icons) =>
+        icons.ApplyIcons(_settings.GetEffectiveProviderIcons(provider));
+
     private void UpdateAnchor()
     {
-        bool anyIcon = _settings.IconMode != IconDisplayMode.None
-            && (_settings.ShowClaude || _settings.ShowCodex || _settings.ShowCursor || _settings.ShowGrok);
+        bool anyIcon = _claudeIcons.HasVisibleIcon
+            || _codexIcons.HasVisibleIcon
+            || _cursorIcons.HasVisibleIcon
+            || _antigravityIcons.HasVisibleIcon
+            || _grokIcons.HasVisibleIcon;
         _anchor.Visible = !anyIcon;
     }
 
-    private IconDisplayMode EffectiveMode(bool providerEnabled) =>
-        providerEnabled ? _settings.IconMode : IconDisplayMode.None;
+    private bool ShowFallbackNotification(string title, string body)
+    {
+        if (_anchor.Visible && _anchor.ShowNotification(title, body))
+            return true;
+        if (_claudeIcons.ShowNotification(title, body))
+            return true;
+        if (_codexIcons.ShowNotification(title, body))
+            return true;
+        if (_cursorIcons.ShowNotification(title, body))
+            return true;
+        if (_antigravityIcons.ShowNotification(title, body))
+            return true;
+        if (_grokIcons.ShowNotification(title, body))
+            return true;
+        return false;
+    }
 
     private void ApplyTimers()
     {
@@ -728,6 +830,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _claudeTimer.Stop();
             _codexTimer.Stop();
             _cursorTimer.Stop();
+            _antigravityTimer.Stop();
             _grokTimer.Stop();
             return;
         }
@@ -746,6 +849,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _cursorTimer.Start();
         else
             _cursorTimer.Stop();
+
+        if (_settings.ShowAntigravity)
+            _antigravityTimer.Start();
+        else
+            _antigravityTimer.Stop();
 
         if (_settings.ShowGrok)
             _grokTimer.Start();
@@ -781,7 +889,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             if (_settings.AutoUpdate)
                 _updateTimer.Start();
             Log.Info("Monitoring resumed by user");
-            _ = RefreshAllAsync(forceClaude: true, forceCodex: true, forceGrok: true);
+            _ = RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
         }
     }
 
@@ -792,6 +900,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _claudeIcons.SetPaused(_paused);
         _codexIcons.SetPaused(_paused);
         _cursorIcons.SetPaused(_paused);
+        _antigravityIcons.SetPaused(_paused);
         _grokIcons.SetPaused(_paused);
         Icon rendered = IconRenderer.Render(
             AnchorFrameColor,
@@ -806,29 +915,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 : "JeekTokenPlanUsage");
         _anchorIcon?.Dispose();
         _anchorIcon = rendered;
-    }
-
-    private void WireIconDisplayMenu()
-    {
-        foreach (ToolStripItem raw in _iconDisplayParent.DropDownItems)
-        {
-            if (raw is not ToolStripMenuItem item || item.Tag is not IconDisplayMode mode)
-                continue;
-            item.Checked = (mode == _settings.IconMode);
-            item.Click += (_, _) =>
-            {
-                _settings.IconMode = mode;
-                _settings.Save();
-                foreach (ToolStripItem sibling in _iconDisplayParent.DropDownItems)
-                    if (sibling is ToolStripMenuItem mi)
-                        mi.Checked = ReferenceEquals(mi, item);
-                _claudeIcons.ApplyMode(EffectiveMode(_settings.ShowClaude));
-                _codexIcons.ApplyMode(EffectiveMode(_settings.ShowCodex));
-                _cursorIcons.ApplyMode(EffectiveMode(_settings.ShowCursor));
-                _grokIcons.ApplyMode(EffectiveMode(_settings.ShowGrok));
-                UpdateAnchor();
-            };
-        }
     }
 
     private void WireIntervalMenu()
@@ -846,10 +932,12 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 _claudeRetryCount = 0;
                 _claudeFastPollsRemaining = 0;
                 _codexRetryCount = 0;
+                _antigravityRetryCount = 0;
                 _grokRetryCount = 0;
                 _claudeTimer.Interval = _baseIntervalMs;
                 _codexTimer.Interval = _baseIntervalMs;
                 _cursorTimer.Interval = _baseIntervalMs;
+                _antigravityTimer.Interval = _baseIntervalMs;
                 _grokTimer.Interval = _baseIntervalMs;
                 foreach (ToolStripItem sibling in _intervalParent.DropDownItems)
                     if (sibling is ToolStripMenuItem mi)
@@ -971,7 +1059,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                         mi.Checked = ReferenceEquals(mi, item);
                 // The next request reads the new mode through AppProxy, but poke
                 // a refresh so the change is visible without waiting for a tick.
-                await RefreshAllAsync(forceClaude: true, forceCodex: true, forceGrok: true);
+                await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
             };
         }
 
@@ -990,7 +1078,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             foreach (ToolStripItem sibling in _proxyParent.DropDownItems)
                 if (sibling is ToolStripMenuItem mi && mi.Tag is ProxyMode m)
                     mi.Checked = (m == ProxyMode.Custom);
-            await RefreshAllAsync(forceClaude: true, forceCodex: true, forceGrok: true);
+            await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
         };
     }
 
@@ -1025,11 +1113,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _pauseItem.Text = Strings.Menu_Pause;
         _refreshItem.Text = Strings.Menu_RefreshNow;
         _startupItem.Text = Strings.Menu_RunAtStartup;
-        _showClaudeItem.Text = Strings.Menu_ShowClaude;
-        _showCodexItem.Text = Strings.Menu_ShowCodex;
-        _showCursorItem.Text = Strings.Menu_ShowCursor;
-        _showGrokItem.Text = Strings.Menu_ShowGrok;
-        _iconDisplayParent.Text = Strings.Menu_IconDisplay;
+        _displaySettingsItem.Text = Strings.Menu_DisplaySettings;
         _intervalParent.Text = Strings.Menu_RefreshInterval;
         _languageItem.Text = Strings.Menu_Language;
         UpdateThemeMenu();
@@ -1050,9 +1134,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _checkUpdateItem.Text = Strings.Menu_CheckForUpdates;
         _autoUpdateItem.Text = Strings.Menu_AutoUpdate;
         _exitItem.Text = Strings.Menu_Exit;
-        foreach (ToolStripItem raw in _iconDisplayParent.DropDownItems)
-            if (raw is ToolStripMenuItem mi && mi.Tag is IconDisplayMode mode)
-                mi.Text = IconDisplayLabel(mode);
         foreach (ToolStripItem raw in _intervalParent.DropDownItems)
             if (raw is ToolStripMenuItem mi && mi.Tag is int minutes)
                 mi.Text = FormatMinutes(minutes);
@@ -1068,14 +1149,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         ApplyPausedVisuals();
     }
 
-    private static string IconDisplayLabel(IconDisplayMode mode) => mode switch
-    {
-        IconDisplayMode.None => Strings.Menu_IconDisplayNone,
-        IconDisplayMode.Single => Strings.Menu_IconDisplaySingle,
-        IconDisplayMode.Double => Strings.Menu_IconDisplayDouble,
-        _ => mode.ToString(),
-    };
-
     private ContextMenuStrip BuildMenu()
     {
         // Drive menu colors from the live system theme (covers the menu and all its
@@ -1087,19 +1160,10 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _pauseItem = new ToolStripMenuItem(Strings.Menu_Pause);
 
         _refreshItem = new ToolStripMenuItem(Strings.Menu_RefreshNow);
-        _refreshItem.Click += async (_, _) => await RefreshAllAsync(forceClaude: true, forceCodex: true, forceGrok: true);
+        _refreshItem.Click += async (_, _) => await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
 
         _startupItem = new ToolStripMenuItem(Strings.Menu_RunAtStartup);
-        _showClaudeItem = new ToolStripMenuItem(Strings.Menu_ShowClaude);
-        _showCodexItem = new ToolStripMenuItem(Strings.Menu_ShowCodex);
-        _showCursorItem = new ToolStripMenuItem(Strings.Menu_ShowCursor);
-        _showGrokItem = new ToolStripMenuItem(Strings.Menu_ShowGrok);
-
-        _iconDisplayParent = new ToolStripMenuItem(Strings.Menu_IconDisplay);
-        foreach (IconDisplayMode mode in new[] { IconDisplayMode.None, IconDisplayMode.Single, IconDisplayMode.Double })
-            _iconDisplayParent.DropDownItems.Add(
-                new ToolStripMenuItem(IconDisplayLabel(mode)) { Tag = mode }
-            );
+        _displaySettingsItem = new ToolStripMenuItem(Strings.Menu_DisplaySettings);
 
         _intervalParent = new ToolStripMenuItem(Strings.Menu_RefreshInterval);
         foreach (int min in AllowedPollMinutes)
@@ -1170,11 +1234,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         menu.Items.Add(_widgetItem);
         menu.Items.Add(_autoUpdateItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(_showClaudeItem);
-        menu.Items.Add(_showCodexItem);
-        menu.Items.Add(_showCursorItem);
-        menu.Items.Add(_showGrokItem);
-        menu.Items.Add(_iconDisplayParent);
+        menu.Items.Add(_displaySettingsItem);
         menu.Items.Add(_intervalParent);
         menu.Items.Add(_themeItem);
         menu.Items.Add(_languageItem);
@@ -1189,7 +1249,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         return menu;
     }
 
-    private async Task RefreshAllAsync(bool forceClaude = false, bool forceCodex = false, bool forceGrok = false)
+    private async Task RefreshAllAsync(
+        bool forceClaude = false,
+        bool forceCodex = false,
+        bool forceAntigravity = false,
+        bool forceGrok = false)
     {
         var tasks = new List<Task>();
         if (_settings.ShowClaude)
@@ -1198,6 +1262,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             tasks.Add(RefreshCodexAsync(forceCodex));
         if (_settings.ShowCursor)
             tasks.Add(RefreshCursorAsync());
+        if (_settings.ShowAntigravity)
+            tasks.Add(RefreshAntigravityAsync(forceAntigravity));
         if (_settings.ShowGrok)
             tasks.Add(RefreshGrokAsync(forceGrok));
         await Task.WhenAll(tasks);
@@ -1229,6 +1295,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                     RefreshClaudeAsync(force: true),
                     RefreshCodexAsync(force: true),
                     RefreshCursorAsync(),
+                    RefreshAntigravityAsync(force: true),
                     RefreshGrokAsync(force: true));
                 break;
 
@@ -1244,6 +1311,10 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 await RefreshCursorAsync();
                 break;
 
+            case "antigravity":
+                await RefreshAntigravityAsync(force: true);
+                break;
+
             case "grok":
                 await RefreshGrokAsync(force: true);
                 break;
@@ -1252,10 +1323,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private McpUsageState BuildMcpUsageState(string? provider)
     {
-        var providers = new List<McpProviderState>(4);
+        var providers = new List<McpProviderState>(5);
         AddProvider("claude", "Claude", _settings.ShowClaude, _claudeLastPollAt, _claudeSnap);
         AddProvider("codex", "Codex", _settings.ShowCodex, _codexLastPollAt, _codexSnap);
         AddProvider("cursor", "Cursor", _settings.ShowCursor, _cursorLastPollAt, _cursorSnap);
+        AddProvider("antigravity", "Antigravity", _settings.ShowAntigravity, _antigravityLastPollAt, _antigravitySnap);
         AddProvider("grok", "Grok", _settings.ShowGrok, _grokLastPollAt, _grokSnap);
         return new McpUsageState(DateTimeOffset.UtcNow, _paused, providers);
 
@@ -1283,22 +1355,44 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private static IReadOnlyList<McpUsageWindow> BuildMcpWindows(string provider, UsageSnapshot? snapshot)
     {
+        if (snapshot?.Windows is { Count: > 0 } richWindows)
+        {
+            return richWindows
+                .Select(static w => new McpUsageWindow(
+                    w.Id,
+                    w.Label,
+                    w.Metric.Utilization,
+                    w.Metric.ResetsAt,
+                    UsageFormatting.RemainingPercent(w.Metric.Utilization),
+                    w.Metric.WindowDurationMinutes))
+                .ToArray();
+        }
+
+        static McpUsageWindow Make(string id, string label, UsageMetric? m) =>
+            new(
+                id,
+                label,
+                m?.Utilization,
+                m?.ResetsAt,
+                m is null ? null : UsageFormatting.RemainingPercent(m.Utilization),
+                m?.WindowDurationMinutes);
+
         return provider switch
         {
             "cursor" => new[]
             {
-                new McpUsageWindow("auto", "Auto", snapshot?.FiveHour?.Utilization, snapshot?.FiveHour?.ResetsAt),
-                new McpUsageWindow("api", "API", snapshot?.Weekly?.Utilization, snapshot?.Weekly?.ResetsAt),
+                Make("auto", "Auto", snapshot?.FiveHour),
+                Make("api", "API", snapshot?.Weekly),
             },
             "grok" => new[]
             {
-                new McpUsageWindow("weekly", "7d", snapshot?.FiveHour?.Utilization, snapshot?.FiveHour?.ResetsAt),
-                new McpUsageWindow("monthly", "Mo", snapshot?.Weekly?.Utilization, snapshot?.Weekly?.ResetsAt),
+                Make("weekly", "7d", snapshot?.FiveHour),
+                Make("monthly", "Mo", snapshot?.Weekly),
             },
             _ => new[]
             {
-                new McpUsageWindow("five_hour", "5h", snapshot?.FiveHour?.Utilization, snapshot?.FiveHour?.ResetsAt),
-                new McpUsageWindow("weekly", "Weekly", snapshot?.Weekly?.Utilization, snapshot?.Weekly?.ResetsAt),
+                Make("five_hour", "5h", snapshot?.FiveHour),
+                Make("weekly", "Weekly", snapshot?.Weekly),
             },
         };
     }
@@ -1309,7 +1403,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             return null;
 
         string normalized = provider.Trim().ToLowerInvariant();
-        return normalized is "claude" or "codex" or "cursor" or "grok"
+        return normalized is "claude" or "codex" or "cursor" or "antigravity" or "grok"
             ? normalized
             : throw new ArgumentException($"Unknown provider: {provider}");
     }
@@ -1338,9 +1432,22 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 message = $"Provider {request.Provider} enabled set to {request.Enabled!.Value.ToString().ToLowerInvariant()}.";
                 break;
 
-            case "set_icon_display":
-                SetIconDisplayForMcp(ParseIconDisplayMode(RequireString(request.Mode, "mode")));
-                message = $"Icon display set to {_settings.IconMode}.";
+            case "set_provider_icons":
+            {
+                string provider = NormalizeMcpProvider(RequireString(request.Provider, "provider"))!;
+                IReadOnlyList<string> icons = request.Icons
+                    ?? throw new ArgumentException("Missing icons array.");
+                SetProviderIconsForMcp(provider, icons);
+                IReadOnlyList<string> applied = _settings.GetProviderIcons(provider);
+                message = applied.Count == 0
+                    ? $"Provider {provider} tray icons hidden."
+                    : $"Provider {provider} tray icons set to {string.Join(", ", applied)}.";
+                break;
+            }
+
+            case "show_display_settings":
+                ShowDisplaySettings();
+                message = "Providers & icons dialog shown.";
                 break;
 
             case "set_poll_interval":
@@ -1450,6 +1557,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private McpUiState BuildMcpUiState() => new(
         DateTimeOffset.UtcNow,
         _detailsForm.Visible,
+        _displaySettingsForm is { Visible: true },
         _anchor.Visible,
         Log.FilePath,
         _operation,
@@ -1459,8 +1567,9 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _settings.ShowClaude,
             _settings.ShowCodex,
             _settings.ShowCursor,
+            _settings.ShowAntigravity,
             _settings.ShowGrok,
-            FormatIconDisplayMode(_settings.IconMode),
+            BuildMcpProviderIcons(),
             _settings.PollMinutes,
             _settings.Language,
             _settings.Theme,
@@ -1478,8 +1587,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _settings.RoamingConfigDirectory,
             _settings.RoamingSettingsPath),
         new McpUiAllowedValues(
-            new[] { "claude", "codex", "cursor", "grok" },
-            new[] { "none", "single", "double" },
+            ProviderIconIds.AllProviders,
+            BuildMcpProviderIconOptions(),
             AllowedPollMinutes,
             new[] { "", "zh-CN", "en" },
             new[] { "system", "light", "dark" },
@@ -1491,7 +1600,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 "refresh",
                 "set_paused",
                 "set_provider_enabled",
-                "set_icon_display",
+                "set_provider_icons",
+                "show_display_settings",
                 "set_poll_interval",
                 "set_language",
                 "set_theme",
@@ -1510,85 +1620,67 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 "exit_app",
             }));
 
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> BuildMcpProviderIcons() =>
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+        {
+            ["claude"] = _settings.ClaudeIcons.ToArray(),
+            ["codex"] = _settings.CodexIcons.ToArray(),
+            ["cursor"] = _settings.CursorIcons.ToArray(),
+            ["antigravity"] = _settings.AntigravityIcons.ToArray(),
+            ["grok"] = _settings.GrokIcons.ToArray(),
+        };
+
+    private static IReadOnlyDictionary<string, IReadOnlyList<string>> BuildMcpProviderIconOptions() =>
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+        {
+            ["claude"] = ProviderIconIds.OptionsFor("claude"),
+            ["codex"] = ProviderIconIds.OptionsFor("codex"),
+            ["cursor"] = ProviderIconIds.OptionsFor("cursor"),
+            ["antigravity"] = ProviderIconIds.OptionsFor("antigravity"),
+            ["grok"] = ProviderIconIds.OptionsFor("grok"),
+        };
+
     private async Task SetProviderEnabledForMcpAsync(string provider, bool enabled)
     {
+        if (_settings.IsProviderEnabled(provider) == enabled)
+            return;
+
+        _settings.SetProviderEnabled(provider, enabled);
+        _settings.Save();
+        ApplyAllProviderIcons();
+        if (!enabled)
+        {
+            switch (provider)
+            {
+                case "claude": ResetClaudeAuthState(); break;
+                case "codex": ResetCodexAuthState(); break;
+                case "antigravity": ResetAntigravityAuthState(); break;
+                case "grok": ResetGrokAuthState(); break;
+            }
+        }
+        ApplyTimers();
+        UpdateAnchor();
+        UpdateWidget();
+        RefreshDetailsIfVisible();
+        if (!enabled || _paused)
+            return;
+
         switch (provider)
         {
-            case "claude":
-                if (_settings.ShowClaude == enabled)
-                    return;
-                _settings.ShowClaude = enabled;
-                _settings.Save();
-                _showClaudeItem.Checked = enabled;
-                _claudeIcons.ApplyMode(EffectiveMode(enabled));
-                if (!enabled)
-                    ResetClaudeAuthState();
-                ApplyTimers();
-                UpdateAnchor();
-                UpdateWidget();
-                if (enabled)
-                    await RefreshClaudeAsync(force: true);
-                break;
-
-            case "codex":
-                if (_settings.ShowCodex == enabled)
-                    return;
-                _settings.ShowCodex = enabled;
-                _settings.Save();
-                _showCodexItem.Checked = enabled;
-                _codexIcons.ApplyMode(EffectiveMode(enabled));
-                if (!enabled)
-                    ResetCodexAuthState();
-                ApplyTimers();
-                UpdateAnchor();
-                UpdateWidget();
-                if (enabled)
-                    await RefreshCodexAsync(force: true);
-                break;
-
-            case "cursor":
-                if (_settings.ShowCursor == enabled)
-                    return;
-                _settings.ShowCursor = enabled;
-                _settings.Save();
-                _showCursorItem.Checked = enabled;
-                _cursorIcons.ApplyMode(EffectiveMode(enabled));
-                ApplyTimers();
-                UpdateAnchor();
-                UpdateWidget();
-                if (enabled)
-                    await RefreshCursorAsync();
-                break;
-
-            case "grok":
-                if (_settings.ShowGrok == enabled)
-                    return;
-                _settings.ShowGrok = enabled;
-                _settings.Save();
-                _showGrokItem.Checked = enabled;
-                _grokIcons.ApplyMode(EffectiveMode(enabled));
-                if (!enabled)
-                    ResetGrokAuthState();
-                ApplyTimers();
-                UpdateAnchor();
-                UpdateWidget();
-                if (enabled)
-                    await RefreshGrokAsync(force: true);
-                break;
+            case "claude": await RefreshClaudeAsync(force: true); break;
+            case "codex": await RefreshCodexAsync(force: true); break;
+            case "cursor": await RefreshCursorAsync(); break;
+            case "antigravity": await RefreshAntigravityAsync(force: true); break;
+            case "grok": await RefreshGrokAsync(force: true); break;
         }
     }
 
-    private void SetIconDisplayForMcp(IconDisplayMode mode)
+    private void SetProviderIconsForMcp(string provider, IReadOnlyList<string> icons)
     {
-        _settings.IconMode = mode;
+        List<string> parsed = ProviderIconIds.ParseStrict(provider, icons);
+        _settings.SetProviderIcons(provider, parsed);
         _settings.Save();
-        _claudeIcons.ApplyMode(EffectiveMode(_settings.ShowClaude));
-        _codexIcons.ApplyMode(EffectiveMode(_settings.ShowCodex));
-        _cursorIcons.ApplyMode(EffectiveMode(_settings.ShowCursor));
-        _grokIcons.ApplyMode(EffectiveMode(_settings.ShowGrok));
-        foreach (ToolStripItem sibling in _iconDisplayParent.DropDownItems)
-            if (sibling is ToolStripMenuItem mi && mi.Tag is IconDisplayMode itemMode)
-                mi.Checked = itemMode == mode;
+        ApplyAllProviderIcons();
         UpdateAnchor();
     }
 
@@ -1603,10 +1695,12 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _claudeRetryCount = 0;
         _claudeFastPollsRemaining = 0;
         _codexRetryCount = 0;
+        _antigravityRetryCount = 0;
         _grokRetryCount = 0;
         _claudeTimer.Interval = _baseIntervalMs;
         _codexTimer.Interval = _baseIntervalMs;
         _cursorTimer.Interval = _baseIntervalMs;
+        _antigravityTimer.Interval = _baseIntervalMs;
         _grokTimer.Interval = _baseIntervalMs;
         foreach (ToolStripItem sibling in _intervalParent.DropDownItems)
             if (sibling is ToolStripMenuItem mi && mi.Tag is int itemMinutes)
@@ -1659,7 +1753,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         foreach (ToolStripItem sibling in _proxyParent.DropDownItems)
             if (sibling is ToolStripMenuItem mi && mi.Tag is ProxyMode mode)
                 mi.Checked = mode == _settings.ProxyMode;
-        await RefreshAllAsync(forceClaude: true, forceCodex: true);
+        await RefreshAllAsync(forceClaude: true, forceCodex: true, forceAntigravity: true, forceGrok: true);
     }
 
     private void SetStorageForMcp(McpUiActionRequest request)
@@ -1670,10 +1764,10 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private void ShowDetailsForMcp()
     {
-        IReadOnlyList<DetailsForm.Entry> entries = BuildDetailsEntries();
-        if (entries.Count == 0)
+        IReadOnlyList<DetailsForm.ProviderSection> sections = BuildDetailsSections();
+        if (sections.Count == 0)
             throw new InvalidOperationException("No providers are visible.");
-        _detailsForm.ShowAt(Cursor.Position, entries);
+        _detailsForm.ShowAt(Cursor.Position, sections);
     }
 
     private void ShowAboutForMcp()
@@ -1712,15 +1806,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private static string RequireString(string? value, string name) =>
         value is null ? throw new ArgumentException($"Missing {name}.") : value;
 
-    private static IconDisplayMode ParseIconDisplayMode(string mode) =>
-        mode.Trim().ToLowerInvariant() switch
-        {
-            "none" => IconDisplayMode.None,
-            "single" => IconDisplayMode.Single,
-            "double" => IconDisplayMode.Double,
-            _ => throw new ArgumentException($"Unsupported icon display mode: {mode}"),
-        };
-
     private static ProxyMode ParseProxyMode(string mode) =>
         mode.Trim().ToLowerInvariant() switch
         {
@@ -1746,14 +1831,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             "http" or "https" => "http",
             _ => throw new ArgumentException($"Unsupported proxy protocol: {protocol}"),
         };
-
-    private static string FormatIconDisplayMode(IconDisplayMode mode) => mode switch
-    {
-        IconDisplayMode.None => "none",
-        IconDisplayMode.Single => "single",
-        IconDisplayMode.Double => "double",
-        _ => mode.ToString(),
-    };
 
     private static string FormatProxyMode(ProxyMode mode) => mode switch
     {
@@ -2095,6 +2172,113 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         }
     }
 
+    private async Task RefreshAntigravityAsync(bool force = false)
+    {
+        if (_antigravityBusy || _disposed || _paused)
+            return;
+        _antigravityBusy = true;
+        try
+        {
+            if (!force && UserActivity.IsAway(IdlePause))
+            {
+                if (!_antigravityIdlePaused)
+                {
+                    _antigravityIdlePaused = true;
+                    Log.Info("Antigravity polling paused while user is idle or workstation is locked");
+                }
+
+                _antigravityTimer.Interval = ToTimerInterval(IdleCheckInterval);
+                return;
+            }
+
+            if (_antigravityIdlePaused)
+            {
+                _antigravityIdlePaused = false;
+                Log.Info("Antigravity polling resumed after user activity");
+            }
+
+            if (_antigravityAuthPaused && !force)
+            {
+                string signature = await Task.Run(AntigravityUsageProvider.CredentialWatchSignature);
+                if (signature == _antigravityAuthCredentialSignature)
+                {
+                    _antigravityTimer.Interval = _baseIntervalMs;
+                    return;
+                }
+
+                Log.Info("Antigravity credential signature changed; resuming auth polling");
+                _antigravityAuthPaused = false;
+            }
+
+            UsageSnapshot snap = await _antigravity.GetUsageAsync(CancellationToken.None);
+            if (_disposed)
+                return;
+            _antigravityLastPollAt = DateTimeOffset.UtcNow;
+            _antigravitySnap = snap;
+            _antigravityIcons.Update(snap);
+            RefreshDetailsIfVisible();
+
+            if (snap.ErrorKind == UsageErrorKind.Auth)
+            {
+                _antigravityAuthPaused = true;
+                _antigravityRetryCount = 0;
+                _antigravityAuthCredentialSignature = await Task.Run(AntigravityUsageProvider.CredentialWatchSignature);
+                _antigravityTimer.Interval = _baseIntervalMs;
+                Log.Warn("Antigravity auth polling paused until credentials change");
+                NotifyAntigravityAuthErrorOnce();
+            }
+            else
+            {
+                ResetAntigravityAuthState();
+                _antigravityTimer.Interval = NextAntigravityIntervalMs(snap);
+            }
+        }
+        finally
+        {
+            _antigravityBusy = false;
+        }
+    }
+
+    private int NextAntigravityIntervalMs(UsageSnapshot snap)
+    {
+        if (snap.Error is not null)
+        {
+            _antigravityRetryCount++;
+            int shift = Math.Min(_antigravityRetryCount - 1, 16);
+            long ms = (long)_baseIntervalMs * (1L << shift);
+            long cap = (long)MaxBackoff.TotalMilliseconds;
+            return (int)Math.Min(ms, cap);
+        }
+
+        _antigravityRetryCount = 0;
+        return _baseIntervalMs;
+    }
+
+    private void NotifyAntigravityAuthErrorOnce()
+    {
+        if (_antigravityAuthNotified)
+            return;
+
+        _antigravityAuthNotified = true;
+        bool shown = _antigravityIcons.ShowNotification(
+            Strings.Antigravity_AuthRequiredTitle,
+            Strings.Antigravity_AuthRequiredBody);
+        if (!shown)
+            shown = _anchor.ShowNotification(
+                Strings.Antigravity_AuthRequiredTitle,
+                Strings.Antigravity_AuthRequiredBody);
+
+        if (!shown)
+            Log.Warn("Antigravity auth notification was not shown because no tray icon was available");
+    }
+
+    private void ResetAntigravityAuthState()
+    {
+        _antigravityAuthPaused = false;
+        _antigravityAuthNotified = false;
+        _antigravityAuthCredentialSignature = string.Empty;
+    }
+
     private async Task RefreshGrokAsync(bool force = false)
     {
         if (_grokBusy || _disposed || _paused)
@@ -2139,6 +2323,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _grokLastPollAt = DateTimeOffset.UtcNow;
             _grokSnap = snap;
             _grokIcons.Update(snap);
+            UpdateAnchor();
             RefreshDetailsIfVisible();
 
             if (snap.ErrorKind == UsageErrorKind.Auth)
@@ -2209,6 +2394,8 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             return;
         if (_settings.ShowCursor && _cursorIcons.ShowNotification(title, body))
             return;
+        if (_settings.ShowAntigravity && _antigravityIcons.ShowNotification(title, body))
+            return;
         if (_settings.ShowGrok && _grokIcons.ShowNotification(title, body))
             return;
         Log.Warn("AutoUpdate toast had no visible tray icon to surface through");
@@ -2229,21 +2416,16 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         if (_detailsForm.WasRecentlyHidden())
             return;
 
-        IReadOnlyList<DetailsForm.Entry> entries = BuildDetailsEntries();
-        if (entries.Count == 0)
+        IReadOnlyList<DetailsForm.ProviderSection> sections = BuildDetailsSections();
+        if (sections.Count == 0)
             return; // All providers hidden — nothing to show; right-click for menu.
 
-        _detailsForm.ShowAt(Cursor.Position, entries);
-        // Refresh in the background so the popup reflects current state without
-        // forcing the user to wait. RefreshDetailsIfVisible() will repaint rows
-        // as each provider completes. When the user opens the popup with stale
-        // or missing data on a provider (no snapshot yet, or the last poll
-        // errored), force-refresh that provider so the click bypasses the idle
-        // and auth-paused gates — the user explicitly asked for fresh data.
+        _detailsForm.ShowAt(Cursor.Position, sections);
         bool forceClaude = _settings.ShowClaude && IsSnapshotMissing(_claudeSnap);
         bool forceCodex = _settings.ShowCodex && IsSnapshotMissing(_codexSnap);
+        bool forceAntigravity = _settings.ShowAntigravity && IsSnapshotMissing(_antigravitySnap);
         bool forceGrok = _settings.ShowGrok && IsSnapshotMissing(_grokSnap);
-        _ = RefreshAllAsync(forceClaude, forceCodex, forceGrok);
+        _ = RefreshAllAsync(forceClaude, forceCodex, forceAntigravity, forceGrok);
     }
 
     private static bool IsSnapshotMissing(UsageSnapshot? snap) =>
@@ -2252,7 +2434,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private void RefreshDetailsIfVisible()
     {
         if (_detailsForm is { Visible: true })
-            _detailsForm.UpdateRows(BuildDetailsEntries());
+            _detailsForm.UpdateSections(BuildDetailsSections());
         UpdateWidget();
     }
 
@@ -2265,26 +2447,51 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private IReadOnlyList<TaskbarWidget.Column> BuildWidgetColumns()
     {
-        var list = new List<TaskbarWidget.Column>(4);
+        var list = new List<TaskbarWidget.Column>(6);
         if (_settings.ShowClaude)
-            list.Add(BuildColumn(_claudeIcons, _claudeSnap));
+            AddWidgetColumns(list, _claudeIcons, _claudeSnap);
         if (_settings.ShowCodex)
-            list.Add(BuildColumn(_codexIcons, _codexSnap));
+            AddWidgetColumns(list, _codexIcons, _codexSnap);
         if (_settings.ShowCursor)
-            list.Add(BuildColumn(_cursorIcons, _cursorSnap));
+            AddWidgetColumns(list, _cursorIcons, _cursorSnap);
+        if (_settings.ShowAntigravity)
+            AddWidgetColumns(list, _antigravityIcons, _antigravitySnap);
         if (_settings.ShowGrok)
-            list.Add(BuildColumn(_grokIcons, _grokSnap));
+            AddWidgetColumns(list, _grokIcons, _grokSnap);
         return list;
     }
 
-    private static TaskbarWidget.Column BuildColumn(ProviderIcons icons, UsageSnapshot? snap)
+    private static void AddWidgetColumns(
+        List<TaskbarWidget.Column> list,
+        ProviderIcons icons,
+        UsageSnapshot? snap)
     {
-        // Both rows' labels use the primary (bright) accent so the secondary row's
-        // deeper shade doesn't render as hard-to-read text on the taskbar.
-        Color labelColor = icons.PrimarySpec.Bg;
-        return new(
-            BuildCell(icons.PrimarySpec, labelColor, snap?.FiveHour, snap?.Error),
-            BuildCell(icons.SecondarySpec, labelColor, snap?.Weekly, snap?.Error));
+        for (int i = 0; i < icons.SlotCount; i += 2)
+        {
+            IconSlotSpec primary = icons.GetSlotSpec(i);
+            IconSlotSpec? secondary = i + 1 < icons.SlotCount ? icons.GetSlotSpec(i + 1) : null;
+            Color labelColor = primary.Spec.Bg;
+            UsageMetric? primaryMetric = snap is null || snap.Error is not null ? null : primary.Selector(snap);
+            UsageMetric? secondaryMetric = secondary is null || snap is null || snap.Error is not null
+                ? null
+                : secondary.Selector(snap);
+            list.Add(new TaskbarWidget.Column(
+                BuildCell(primary.Spec, labelColor, primaryMetric, snap?.Error),
+                secondary is null ? null : BuildCell(secondary.Spec, labelColor, secondaryMetric, snap?.Error)));
+        }
+    }
+
+    private static UsageMetric? FindWindowMetric(UsageSnapshot snap, string windowId)
+    {
+        if (snap.Windows is { Count: > 0 } windows)
+        {
+            foreach (UsageWindow w in windows)
+            {
+                if (string.Equals(w.Id, windowId, StringComparison.OrdinalIgnoreCase))
+                    return w.Metric;
+            }
+        }
+        return null;
     }
 
     private static TaskbarWidget.Cell BuildCell(
@@ -2293,48 +2500,58 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             Label: spec.Label,
             LabelColor: labelColor,
             Accent: spec.Bg,
-            Percent: error is null ? metric?.Utilization : null,
+            Percent: error is null && metric is not null
+                ? UsageFormatting.RemainingPercentExact(metric.Utilization)
+                : null,
             IsError: error is not null,
             ResetsAt: error is null ? metric?.ResetsAt : null);
 
-    private IReadOnlyList<DetailsForm.Entry> BuildDetailsEntries()
+    private IReadOnlyList<DetailsForm.ProviderSection> BuildDetailsSections()
     {
-        var list = new List<DetailsForm.Entry>(8);
+        var list = new List<DetailsForm.ProviderSection>(5);
         if (_settings.ShowClaude)
-        {
-            list.Add(BuildEntry("Claude", _claudeIcons, _claudeSnap, primary: true));
-            list.Add(BuildEntry("Claude", _claudeIcons, _claudeSnap, primary: false));
-        }
+            list.Add(BuildSection("claude", "Claude Code", _claudeIcons, _claudeSnap));
         if (_settings.ShowCodex)
-        {
-            list.Add(BuildEntry("Codex", _codexIcons, _codexSnap, primary: true));
-            list.Add(BuildEntry("Codex", _codexIcons, _codexSnap, primary: false));
-        }
+            list.Add(BuildSection("codex", "Codex", _codexIcons, _codexSnap));
         if (_settings.ShowCursor)
-        {
-            list.Add(BuildEntry("Cursor", _cursorIcons, _cursorSnap, primary: true));
-            list.Add(BuildEntry("Cursor", _cursorIcons, _cursorSnap, primary: false));
-        }
+            list.Add(BuildSection("cursor", "Cursor", _cursorIcons, _cursorSnap));
+        if (_settings.ShowAntigravity)
+            list.Add(BuildSection("antigravity", "Antigravity", _antigravityIcons, _antigravitySnap));
         if (_settings.ShowGrok)
-        {
-            list.Add(BuildEntry("Grok", _grokIcons, _grokSnap, primary: true));
-            list.Add(BuildEntry("Grok", _grokIcons, _grokSnap, primary: false));
-        }
+            list.Add(BuildSection("grok", "Grok", _grokIcons, _grokSnap));
         return list;
     }
 
-    private static DetailsForm.Entry BuildEntry(
-        string displayName, ProviderIcons icons, UsageSnapshot? snap, bool primary)
+    private static DetailsForm.ProviderSection BuildSection(
+        string id,
+        string displayName,
+        ProviderIcons icons,
+        UsageSnapshot? snap)
     {
-        WindowSpec spec = primary ? icons.PrimarySpec : icons.SecondarySpec;
-        UsageMetric? metric = primary ? snap?.FiveHour : snap?.Weekly;
-        return new DetailsForm.Entry(
-            ProviderName: displayName,
-            WindowLabel: spec.Label,
-            WindowColor: spec.Bg,
-            LongDate: spec.LongDate,
-            Metric: metric,
-            Error: snap?.Error);
+        if (snap is null)
+            return new DetailsForm.ProviderSection(id, displayName, icons.AccentColor, Array.Empty<DetailsForm.WindowItem>(), null);
+
+        if (snap.Error is not null)
+            return new DetailsForm.ProviderSection(id, displayName, icons.AccentColor, Array.Empty<DetailsForm.WindowItem>(), snap.Error);
+
+        var windows = new List<DetailsForm.WindowItem>();
+        if (snap.Windows is { Count: > 0 } rich)
+        {
+            foreach (UsageWindow w in rich)
+                windows.Add(new DetailsForm.WindowItem(w.Label, w.LongDate, w.Metric));
+        }
+        else
+        {
+            for (int i = 0; i < icons.SlotCount; i++)
+            {
+                IconSlotSpec slot = icons.GetSlotSpec(i);
+                UsageMetric? metric = slot.Selector(snap);
+                if (metric is not null)
+                    windows.Add(new DetailsForm.WindowItem(slot.Spec.Label, slot.Spec.LongDate, metric));
+            }
+        }
+
+        return new DetailsForm.ProviderSection(id, displayName, icons.AccentColor, windows, null);
     }
 
     private static int ClampPollMinutes(int minutes) =>
@@ -2357,6 +2574,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _claudeTimer.Dispose();
             _codexTimer.Dispose();
             _cursorTimer.Dispose();
+            _antigravityTimer.Dispose();
             _grokTimer.Dispose();
             _updateTimer.Dispose();
             _settingsReloadTimer.Dispose();
@@ -2364,11 +2582,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _claudeIcons.Dispose();
             _codexIcons.Dispose();
             _cursorIcons.Dispose();
+            _antigravityIcons.Dispose();
             _grokIcons.Dispose();
             _anchor.Visible = false;
             _anchor.Dispose();
             _anchorIcon?.Dispose();
             _confirmationForm?.Close();
+            _displaySettingsForm?.Close();
             _aboutForm?.Dispose();
             _detailsForm.Dispose();
             _taskbarWidget.Dispose();
@@ -2381,6 +2601,12 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     /// and whether the reset time needs a date prefix (long windows like weekly or
     /// monthly billing cycles) or can omit it (short windows like 5-hour).
     private sealed record WindowSpec(Color Bg, string Label, bool LongDate);
+
+    private sealed record IconSlotSpec(
+        string Id,
+        WindowSpec Spec,
+        Guid Guid,
+        Func<UsageSnapshot, UsageMetric?> Selector);
 
     /// Hidden top-level window that listens for system theme and display changes.
     /// Windows broadcasts WM_SETTINGCHANGE("ImmersiveColorSet") (and WM_THEMECHANGED)
@@ -2428,96 +2654,110 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         public void Dispose() => DestroyHandle();
     }
 
-    /// Which of the two windows is the one shown when IconMode = Single. Claude
-    /// and Codex surface 5h (Primary); Cursor surfaces API (Secondary).
-    private enum SingleModeWindow { Primary, Secondary }
-
-    /// Holds two tray icons (primary + secondary window) for one provider.
+    /// Holds the tray icons for one provider's actual quota windows (1, 2, 4, ...),
+    /// each independently toggleable via ApplyIcons.
     private sealed class ProviderIcons : IDisposable
     {
         private const int TooltipRemainingWidth = 7;
 
+        private sealed class SlotState
+        {
+            public required IconSlotSpec Definition { get; init; }
+            public required TrayIcon TrayIcon { get; init; }
+            public WindowThresholdState Threshold { get; } = new();
+            public Icon? CurrentIcon { get; set; }
+            public bool Show { get; set; }
+        }
+
         private readonly string _displayName;
-        private readonly WindowSpec _primarySpec;
-        private readonly WindowSpec _secondarySpec;
-        private readonly SingleModeWindow _singleModeWindow;
-        private readonly TrayIcon _primary;
-        private readonly TrayIcon _secondary;
+        private readonly List<SlotState> _slots;
         private readonly Func<bool> _notifyEnabled;
-        private readonly WindowThresholdState _primaryThreshold = new();
-        private readonly WindowThresholdState _secondaryThreshold = new();
+        private readonly Func<string, string, bool> _fallbackNotify;
         private readonly int _tooltipWindowLabelWidth;
-        private Icon? _primaryIcon;
-        private Icon? _secondaryIcon;
-        private IconDisplayMode _mode = IconDisplayMode.Double;
         private UsageSnapshot? _lastSnap;
         private bool _paused;
 
         public ProviderIcons(
             string displayName,
-            WindowSpec primary,
-            WindowSpec secondary,
-            SingleModeWindow singleModeWindow,
-            Guid primaryGuid,
-            Guid secondaryGuid,
+            IReadOnlyList<IconSlotSpec> slots,
             ContextMenuStrip menu,
             Func<bool> notifyEnabled,
-            Action onLeftClick
+            Action onLeftClick,
+            Func<string, string, bool> fallbackNotify
         )
         {
+            if (slots.Count == 0)
+                throw new ArgumentException("Provider must declare at least one icon slot.", nameof(slots));
+
             _displayName = displayName;
-            _primarySpec = primary;
-            _secondarySpec = secondary;
-            _singleModeWindow = singleModeWindow;
             _notifyEnabled = notifyEnabled;
-            _tooltipWindowLabelWidth = Math.Max(primary.Label.Length, secondary.Label.Length);
+            _fallbackNotify = fallbackNotify;
+            _tooltipWindowLabelWidth = slots.Max(static s => s.Spec.Label.Length);
+            _slots = new List<SlotState>(slots.Count);
 
-            // Keep the rendered Icon objects tracked so they are disposed when
-            // replaced; TrayIcon owns a separate HICON copy for the shell.
-            _primaryIcon = IconRenderer.Render(primary.Bg, null, isError: true);
-            _secondaryIcon = IconRenderer.Render(secondary.Bg, null, isError: true);
-
-            _primary = new TrayIcon(primaryGuid, menu)
+            foreach (IconSlotSpec def in slots)
             {
-                Icon = _primaryIcon,
-                Text = Strings.Tray_Loading,
-                LeftClick = onLeftClick,
-            };
-            _secondary = new TrayIcon(secondaryGuid, menu)
-            {
-                Icon = _secondaryIcon,
-                Text = Strings.Tray_Loading,
-                LeftClick = onLeftClick,
-            };
+                Icon placeholder = IconRenderer.Render(def.Spec.Bg, null, isError: true);
+                var tray = new TrayIcon(def.Guid, menu)
+                {
+                    Icon = placeholder,
+                    Text = Strings.Tray_Loading,
+                    LeftClick = onLeftClick,
+                };
+                _slots.Add(new SlotState
+                {
+                    Definition = def,
+                    TrayIcon = tray,
+                    CurrentIcon = placeholder,
+                    Show = true,
+                });
+            }
         }
 
-        public WindowSpec PrimarySpec => _primarySpec;
-        public WindowSpec SecondarySpec => _secondarySpec;
+        public int SlotCount => _slots.Count;
+        public Color AccentColor => _slots[0].Definition.Spec.Bg;
+        public IconSlotSpec GetSlotSpec(int index) => _slots[index].Definition;
+        public bool HasVisibleIcon => _slots.Any(static s => s.Show);
 
-        /// Switches between None / Single / Double. Updates icon content for the
-        /// new mode using the most recent snapshot (if any), then applies tray
-        /// visibility. State first / visibility second ensures the shell never
-        /// renders stale content when an icon becomes visible.
-        public void ApplyMode(IconDisplayMode mode)
+        public bool IsSlotVisible(string id)
         {
-            _mode = mode;
+            SlotState? slot = _slots.FirstOrDefault(s => string.Equals(s.Definition.Id, id, StringComparison.Ordinal));
+            return slot is not null && slot.TrayIcon.Visible;
+        }
+
+        public string? GetSlotTooltip(string id)
+        {
+            SlotState? slot = _slots.FirstOrDefault(s => string.Equals(s.Definition.Id, id, StringComparison.Ordinal));
+            return slot?.TrayIcon.CurrentText;
+        }
+
+        private void SyncVisibility()
+        {
+            foreach (SlotState slot in _slots)
+                slot.TrayIcon.Visible = slot.Show;
+        }
+
+        /// Applies per-slot visibility. Updates icon content for the active slots
+        /// using the most recent snapshot (if any), then applies tray visibility.
+        /// State first / visibility second ensures the shell never renders stale
+        /// content when an icon becomes visible.
+        public void ApplyIcons(IReadOnlyList<string> enabledIds)
+        {
+            var enabled = new HashSet<string>(enabledIds, StringComparer.Ordinal);
+            foreach (SlotState slot in _slots)
+                slot.Show = enabled.Contains(slot.Definition.Id);
+
             if (_lastSnap is not null)
                 RenderState(_lastSnap);
 
-            bool primaryVisible = mode == IconDisplayMode.Double
-                || (mode == IconDisplayMode.Single && _singleModeWindow == SingleModeWindow.Primary);
-            bool secondaryVisible = mode == IconDisplayMode.Double
-                || (mode == IconDisplayMode.Single && _singleModeWindow == SingleModeWindow.Secondary);
-            _primary.Visible = primaryVisible;
-            _secondary.Visible = secondaryVisible;
+            SyncVisibility();
         }
 
         public void Update(UsageSnapshot snap)
         {
             _lastSnap = snap;
-            if (_mode == IconDisplayMode.None)
-                return;
             RenderState(snap);
+            SyncVisibility();
         }
 
         // Re-render icons and tooltips to add/remove the paused marker. The
@@ -2534,115 +2774,125 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 string text = paused
                     ? Strings.Tray_Loading + Strings.Tray_PausedSuffix
                     : Strings.Tray_Loading;
-                ApplyPlaceholderIcon(_primary, ref _primaryIcon, _primarySpec, text);
-                ApplyPlaceholderIcon(_secondary, ref _secondaryIcon, _secondarySpec, text);
+                foreach (SlotState slot in _slots)
+                    ApplyPlaceholderIcon(slot, text);
             }
         }
 
         public bool ShowNotification(string title, string message)
         {
-            return _mode switch
+            foreach (SlotState slot in _slots)
             {
-                IconDisplayMode.Double => _primary.ShowNotification(title, message),
-                IconDisplayMode.Single when _singleModeWindow == SingleModeWindow.Primary => _primary.ShowNotification(title, message),
-                IconDisplayMode.Single => _secondary.ShowNotification(title, message),
-                _ => false,
-            };
+                if (slot.Show && slot.TrayIcon.ShowNotification(title, message))
+                    return true;
+            }
+            return false;
         }
 
         private void RenderState(UsageSnapshot snap)
         {
-            if (_mode == IconDisplayMode.None)
-                return;
-
             bool error = snap.Error is not null;
+            List<SlotState> visible = _slots.Where(static s => s.Show).ToList();
 
-            if (_mode == IconDisplayMode.Double)
+            if (visible.Count == 0)
             {
-                ApplyTo(_primary, ref _primaryIcon, _primarySpec, snap.FiveHour, error, snap.Error, _primaryThreshold,
-                    BuildLine(_primarySpec, snap.FiveHour, error, snap.Error));
-                ApplyTo(_secondary, ref _secondaryIcon, _secondarySpec, snap.Weekly, error, snap.Error, _secondaryThreshold,
-                    BuildLine(_secondarySpec, snap.Weekly, error, snap.Error));
+                if (!error)
+                {
+                    foreach (SlotState slot in _slots)
+                    {
+                        UsageMetric? metric = slot.Definition.Selector(snap);
+                        if (metric is not null)
+                            CheckThresholds(null, slot.Definition.Spec, metric, slot.Threshold);
+                    }
+                }
                 return;
             }
 
-            // Single mode: render the chosen icon with a two-line tooltip
-            // showing both windows. Notifications for the hidden window are
-            // routed through the visible icon so threshold alerts still fire.
-            string twoLine = TruncateLine(BuildLine(_primarySpec, snap.FiveHour, error, snap.Error))
-                + "\r\n"
-                + TruncateLine(BuildLine(_secondarySpec, snap.Weekly, error, snap.Error));
+            // When a 2-window provider displays only one icon, show both windows
+            // on two tooltip lines so hovering still gives the full provider picture.
+            if (visible.Count == 1 && _slots.Count == 2)
+            {
+                SlotState active = visible[0];
+                UsageMetric? m0 = _slots[0].Definition.Selector(snap);
+                UsageMetric? m1 = _slots[1].Definition.Selector(snap);
+                bool omitSecond = ReferenceEquals(active, _slots[0]) && !error && m0 is not null && m1 is null;
+                string tooltip = omitSecond
+                    ? TruncateLine(BuildLine(_slots[0].Definition.Spec, m0, error, snap.Error))
+                    : TruncateLine(BuildLine(_slots[0].Definition.Spec, m0, error, snap.Error))
+                        + "\r\n"
+                        + TruncateLine(BuildLine(_slots[1].Definition.Spec, m1, error, snap.Error));
 
-            if (_singleModeWindow == SingleModeWindow.Primary)
-            {
-                ApplyTo(_primary, ref _primaryIcon, _primarySpec, snap.FiveHour, error, snap.Error, _primaryThreshold, twoLine);
-                if (!error && snap.Weekly is not null)
-                    CheckThresholds(_primary, _secondarySpec, snap.Weekly, _secondaryThreshold);
+                ApplyTo(active, active.Definition.Selector(snap), error, snap.Error, tooltip);
+
+                SlotState hidden = ReferenceEquals(active, _slots[0]) ? _slots[1] : _slots[0];
+                UsageMetric? hiddenMetric = hidden.Definition.Selector(snap);
+                if (!error && hiddenMetric is not null)
+                    CheckThresholds(active.TrayIcon, hidden.Definition.Spec, hiddenMetric, hidden.Threshold);
+                return;
             }
-            else
+
+            TrayIcon primaryVisibleIcon = visible[0].TrayIcon;
+            foreach (SlotState slot in _slots)
             {
-                ApplyTo(_secondary, ref _secondaryIcon, _secondarySpec, snap.Weekly, error, snap.Error, _secondaryThreshold, twoLine);
-                if (!error && snap.FiveHour is not null)
-                    CheckThresholds(_secondary, _primarySpec, snap.FiveHour, _primaryThreshold);
+                UsageMetric? metric = slot.Definition.Selector(snap);
+                if (slot.Show)
+                {
+                    ApplyTo(slot, metric, error, snap.Error, BuildLine(slot.Definition.Spec, metric, error, snap.Error));
+                }
+                else if (!error && metric is not null)
+                {
+                    CheckThresholds(primaryVisibleIcon, slot.Definition.Spec, metric, slot.Threshold);
+                }
             }
         }
 
         private string BuildLine(WindowSpec spec, UsageMetric? metric, bool error, string? errorText) =>
             error ? $"{PaddedTooltipLabel(spec)}: {errorText}"
             : metric is null ? $"{PaddedTooltipLabel(spec)}: {Strings.Tray_NoData}"
-            : $"{PaddedTooltipLabel(spec)}: {metric.Utilization,5:0.#}% · {UsageFormatting.FormatResetAligned(metric.ResetsAt, spec.LongDate, TooltipRemainingWidth)}";
+            : $"{PaddedTooltipLabel(spec)}: {UsageFormatting.RemainingPercentExact(metric.Utilization),5:0.#}% {Strings.Panel_Left} · {UsageFormatting.FormatResetAligned(metric.ResetsAt, spec.LongDate, TooltipRemainingWidth)}";
 
         private string PaddedTooltipLabel(WindowSpec spec) =>
             $"{_displayName} {spec.Label.PadRight(_tooltipWindowLabelWidth)}";
 
         private void ApplyTo(
-            TrayIcon target,
-            ref Icon? current,
-            WindowSpec spec,
+            SlotState slot,
             UsageMetric? metric,
             bool error,
             string? errorText,
-            WindowThresholdState thresholdState,
-            string tooltip
-        )
+            string tooltip)
         {
+            double? remaining = metric is null ? null : UsageFormatting.RemainingPercentExact(metric.Utilization);
             Icon rendered = IconRenderer.Render(
-                spec.Bg,
-                metric?.Utilization,
+                slot.Definition.Spec.Bg,
+                remaining,
                 error || metric is null,
-                isPaused: _paused
-            );
+                isPaused: _paused);
             string text = Truncate(_paused ? tooltip + Strings.Tray_PausedSuffix : tooltip);
-            ReplaceIconAndText(target, ref current, rendered, text);
+            ReplaceIconAndText(slot, rendered, text);
 
             if (!error && metric is not null)
-                CheckThresholds(target, spec, metric, thresholdState);
+                CheckThresholds(slot.TrayIcon, slot.Definition.Spec, metric, slot.Threshold);
         }
 
-        private void ApplyPlaceholderIcon(
-            TrayIcon target,
-            ref Icon? current,
-            WindowSpec spec,
-            string text)
+        private void ApplyPlaceholderIcon(SlotState slot, string text)
         {
             ReplaceIconAndText(
-                target,
-                ref current,
-                IconRenderer.Render(spec.Bg, null, isError: true, isPaused: _paused),
+                slot,
+                IconRenderer.Render(slot.Definition.Spec.Bg, null, isError: true, isPaused: _paused),
                 text);
         }
 
-        private static void ReplaceIconAndText(TrayIcon target, ref Icon? current, Icon rendered, string text)
+        private static void ReplaceIconAndText(SlotState slot, Icon rendered, string text)
         {
-            target.SetIconAndText(rendered, text);
-            current?.Dispose();
-            current = rendered;
+            slot.TrayIcon.SetIconAndText(rendered, text);
+            slot.CurrentIcon?.Dispose();
+            slot.CurrentIcon = rendered;
         }
 
         // Each (window, threshold) fires at most once per cycle. Small reset
         // timestamp changes must not re-arm a notification.
         private void CheckThresholds(
-            TrayIcon target,
+            TrayIcon? target,
             WindowSpec spec,
             UsageMetric metric,
             WindowThresholdState state)
@@ -2650,13 +2900,14 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             if (!state.ShouldNotify(metric, _notifyEnabled()))
                 return;
 
-            target.ShowNotification(
-                Strings.Notify_Title,
-                string.Format(
-                    Strings.Notify_BodyFormat,
-                    _displayName,
-                    spec.Label,
-                    metric.Utilization.ToString("0.#")));
+            string body = string.Format(
+                Strings.Notify_BodyFormat,
+                _displayName,
+                spec.Label,
+                metric.Utilization.ToString("0.#"));
+            bool shown = target?.ShowNotification(Strings.Notify_Title, body) ?? false;
+            if (!shown)
+                _fallbackNotify(Strings.Notify_Title, body);
             Log.Info($"Usage notification: {_displayName} {spec.Label}, threshold={state.LastNotifiedThreshold}, utilization={metric.Utilization:0.#}, resetsAt={metric.ResetsAt:O}");
         }
 
@@ -2668,12 +2919,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
         public void Dispose()
         {
-            _primary.Visible = false;
-            _secondary.Visible = false;
-            _primary.Dispose();
-            _secondary.Dispose();
-            _primaryIcon?.Dispose();
-            _secondaryIcon?.Dispose();
+            foreach (SlotState slot in _slots)
+            {
+                slot.TrayIcon.Visible = false;
+                slot.TrayIcon.Dispose();
+                slot.CurrentIcon?.Dispose();
+                slot.CurrentIcon = null;
+            }
         }
     }
 }

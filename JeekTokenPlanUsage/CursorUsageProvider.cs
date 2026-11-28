@@ -7,25 +7,32 @@ using Microsoft.Data.Sqlite;
 
 namespace JeekTokenPlanUsage;
 
-/// Reads Cursor usage from the dashboard "current period" endpoint.
-/// The endpoint exposes two pools (Auto + Composer / API) used by Cursor 2.0
-/// pricing. Authentication uses the WorkosCursorSessionToken cookie value,
-/// which is reconstructed from the JWT stored by the Cursor IDE in its
-/// state.vscdb SQLite database under key `cursorAuth/accessToken`.
+/// Reads Cursor usage using CLI/local credentials (CURSOR_AUTH_TOKEN,
+/// ~/.cursor/cli-config.json, or Cursor IDE's state.vscdb).
+/// Primary path mirrors T3 Code's Connect RPC call to
+/// `api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage`, which
+/// returns billing cycle bounds and all plan usage pools in one request.
+/// Falls back to cursor.com's dashboard cookie endpoint when needed.
 public sealed class CursorUsageProvider : IUsageProvider
 {
-    private const string UsageUrl = "https://cursor.com/api/dashboard/get-current-period-usage";
-    // Used only to read `startOfMonth` (subscription anchor day), from which we
-    // compute the next billing-cycle reset — get-current-period-usage doesn't
-    // expose period boundaries.
+    private const string DefaultApiEndpoint = "https://api2.cursor.sh";
+    private const string ConnectUsagePath = "/aiserver.v1.DashboardService/GetCurrentPeriodUsage";
+    private const string DashboardUsageUrl = "https://cursor.com/api/dashboard/get-current-period-usage";
     private const string LegacyUsageUrl = "https://cursor.com/api/usage";
     private const string DashboardReferer = "https://cursor.com/dashboard?tab=spending";
+
+    private static readonly string CliConfigPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        ".cursor", "cli-config.json");
 
     private static readonly string StateDbPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "Cursor", "User", "globalStorage", "state.vscdb");
 
-    public static bool HasLocalCredentials() => File.Exists(StateDbPath);
+    public static bool HasLocalCredentials() =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CURSOR_AUTH_TOKEN"))
+        || File.Exists(StateDbPath)
+        || File.Exists(CliConfigPath);
 
     private readonly HttpClient _http;
 
@@ -40,25 +47,82 @@ public sealed class CursorUsageProvider : IUsageProvider
 
     public async Task<UsageSnapshot> GetUsageAsync(CancellationToken ct)
     {
-        (string? sessionToken, string? userId, string? credError) = BuildSessionToken();
-        if (sessionToken is null || userId is null)
-            return UsageSnapshot.FromError(credError ?? Strings.Cursor_ReadCredFailed);
+        (string? token, string? credError) = ResolveAccessToken();
+        if (token is null)
+            return UsageSnapshot.FromError(credError ?? Strings.Cursor_ReadCredFailed, UsageErrorKind.Auth);
 
-        // Fire both calls in parallel: the dashboard endpoint for utilization,
-        // the legacy endpoint just to read `startOfMonth` for reset computation.
-        Task<(string? body, string? error)> usageTask = FetchUsageAsync(sessionToken, ct);
-        Task<DateTimeOffset?> resetTask = FetchNextResetAsync(sessionToken, userId, ct);
+        // Primary path: T3 Code's CLI Connect RPC endpoint (single call with cycle start/end).
+        (UsageSnapshot? connectSnap, bool connectAuthFailed, string? connectError) =
+            await TryFetchConnectUsageAsync(token, ct);
+        if (connectSnap is not null)
+            return connectSnap;
 
-        (string? body, string? error) = await usageTask;
-        if (error is not null) return UsageSnapshot.FromError(error);
+        // Fallback: cookie-based dashboard API when we have a JWT carrying `sub`.
+        if (TryExtractUserId(token, out string? userId, out _))
+        {
+            string sessionToken = $"{userId}%3A%3A{token}";
+            Task<(string? body, string? error, bool authFailed)> usageTask = FetchDashboardUsageAsync(sessionToken, ct);
+            Task<(DateTimeOffset? reset, int? durationMins)> resetTask = FetchBillingCycleAsync(sessionToken, userId!, ct);
 
-        DateTimeOffset? reset = await resetTask;
-        return Parse(body!, reset);
+            (string? body, string? error, bool authFailed) = await usageTask;
+            if (body is not null)
+            {
+                (DateTimeOffset? reset, int? durationMins) = await resetTask;
+                return ParseDashboardUsage(body, reset, durationMins);
+            }
+            if (authFailed)
+                return UsageSnapshot.FromError(Strings.Cursor_TokenInvalid, UsageErrorKind.Auth);
+            if (error is not null)
+                return UsageSnapshot.FromError(error);
+        }
+
+        if (connectAuthFailed)
+            return UsageSnapshot.FromError(Strings.Cursor_TokenInvalid, UsageErrorKind.Auth);
+        return UsageSnapshot.FromError(connectError ?? Strings.Error_FetchUsage);
     }
 
-    private async Task<(string? body, string? error)> FetchUsageAsync(string sessionToken, CancellationToken ct)
+    private async Task<(UsageSnapshot? Snap, bool AuthFailed, string? Error)> TryFetchConnectUsageAsync(
+        string token,
+        CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Post, UsageUrl)
+        string? endpoint = Environment.GetEnvironmentVariable("CURSOR_API_ENDPOINT")?.Trim();
+        if (string.IsNullOrEmpty(endpoint))
+            endpoint = DefaultApiEndpoint;
+        endpoint = endpoint.TrimEnd('/');
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, endpoint + ConnectUsagePath)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        req.Headers.TryAddWithoutValidation("connect-protocol-version", "1");
+        req.Headers.TryAddWithoutValidation("x-cursor-client-type", "cli");
+
+        try
+        {
+            using HttpResponseMessage resp = await _http.SendAsync(req, ct);
+            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                return (null, true, Strings.Cursor_TokenInvalid);
+            if (resp.StatusCode == HttpStatusCode.TooManyRequests)
+                return (null, false, Strings.Error_RateLimit429);
+            if (!resp.IsSuccessStatusCode)
+                return (null, false, $"HTTP {(int)resp.StatusCode}");
+
+            string body = await resp.Content.ReadAsStringAsync(ct);
+            UsageSnapshot snap = ParseConnectUsageResponse(body);
+            return snap.Error is null ? (snap, false, null) : (null, false, snap.Error);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return (null, false, string.Format(Strings.Error_NetworkFormat, ex.Message));
+        }
+    }
+
+    private async Task<(string? body, string? error, bool authFailed)> FetchDashboardUsageAsync(
+        string sessionToken,
+        CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, DashboardUsageUrl)
         {
             Content = new StringContent("{}", Encoding.UTF8, "application/json"),
         };
@@ -70,74 +134,70 @@ public sealed class CursorUsageProvider : IUsageProvider
         try
         {
             using HttpResponseMessage resp = await _http.SendAsync(req, ct);
-
             if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return (null, Strings.Cursor_TokenInvalid);
+                return (null, Strings.Cursor_TokenInvalid, true);
             if (resp.StatusCode == HttpStatusCode.TooManyRequests)
-                return (null, Strings.Error_RateLimit429);
+                return (null, Strings.Error_RateLimit429, false);
             if (!resp.IsSuccessStatusCode)
-                return (null, $"HTTP {(int)resp.StatusCode}");
+                return (null, $"HTTP {(int)resp.StatusCode}", false);
 
-            // Body read kept inside the same try so a socket abort during the
-            // body read (e.g. sleep/wake, network change) surfaces as a graceful
-            // error instead of an unhandled SocketException 995.
-            return (await resp.Content.ReadAsStringAsync(ct), null);
+            return (await resp.Content.ReadAsStringAsync(ct), null, false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // OperationCanceledException without a canceled token = HttpClient timeout.
-            return (null, string.Format(Strings.Error_NetworkFormat, ex.Message));
+            return (null, string.Format(Strings.Error_NetworkFormat, ex.Message), false);
         }
     }
 
-    // Best-effort: returns null on any failure so a missing reset never blocks the
-    // main usage display.
-    private async Task<DateTimeOffset?> FetchNextResetAsync(string sessionToken, string userId, CancellationToken ct)
+    private async Task<(DateTimeOffset? Reset, int? DurationMins)> FetchBillingCycleAsync(
+        string sessionToken,
+        string userId,
+        CancellationToken ct)
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get,
-                $"{LegacyUsageUrl}?user={Uri.EscapeDataString(userId)}");
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{LegacyUsageUrl}?user={Uri.EscapeDataString(userId)}");
             req.Headers.TryAddWithoutValidation("Cookie", $"WorkosCursorSessionToken={sessionToken}");
 
             using HttpResponseMessage resp = await _http.SendAsync(req, ct);
-            if (!resp.IsSuccessStatusCode) return null;
+            if (!resp.IsSuccessStatusCode)
+                return (null, null);
 
             string body = await resp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(body);
             if (!doc.RootElement.TryGetProperty("startOfMonth", out JsonElement som)
                 || som.ValueKind != JsonValueKind.String
                 || !DateTimeOffset.TryParse(som.GetString(), out DateTimeOffset start))
-                return null;
+                return (null, null);
 
-            // The subscription anchor stays fixed; the *next* reset is the first
-            // monthly anniversary strictly after now.
             DateTimeOffset now = DateTimeOffset.UtcNow;
             DateTimeOffset next = start;
-            while (next <= now) next = next.AddMonths(1);
-            return next;
+            while (next <= now)
+                next = next.AddMonths(1);
+            DateTimeOffset prev = next.AddMonths(-1);
+            int durationMins = Math.Max(1, (int)Math.Round((next - prev).TotalMinutes));
+            return (next, durationMins);
         }
         catch
         {
-            return null;
+            return (null, null);
         }
     }
 
-    private static UsageSnapshot Parse(string body, DateTimeOffset? reset)
+    /// Parses Cursor's `GetCurrentPeriodUsage` Connect RPC JSON response.
+    /// Exposed internally for Debug MCP parser probes.
+    internal static UsageSnapshot ParseConnectUsageResponse(string body)
     {
         try
         {
             using var doc = JsonDocument.Parse(body);
-            if (!doc.RootElement.TryGetProperty("planUsage", out JsonElement plan) || plan.ValueKind != JsonValueKind.Object)
-                return UsageSnapshot.FromError(Strings.Cursor_ResponseMissingPlan);
-
-            return new UsageSnapshot
-            {
-                // Slot 1 = Auto + Composer pool; Slot 2 = API pool. Both share the
-                // monthly billing-cycle reset, so we put the same reset on both.
-                FiveHour = ReadPercent(plan, "autoPercentUsed", reset),
-                Weekly = ReadPercent(plan, "apiPercentUsed", reset),
-            };
+            long? startMs = ReadUnixMs(doc.RootElement, "billingCycleStart");
+            long? endMs = ReadUnixMs(doc.RootElement, "billingCycleEnd");
+            DateTimeOffset? reset = endMs is > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(endMs.Value) : null;
+            int? durationMins = startMs is > 0 && endMs is > 0 && endMs > startMs
+                ? Math.Max(1, (int)Math.Round((endMs.Value - startMs.Value) / 60_000.0))
+                : null;
+            return ParsePlanUsageElement(doc.RootElement, reset, durationMins);
         }
         catch (JsonException ex)
         {
@@ -145,33 +205,107 @@ public sealed class CursorUsageProvider : IUsageProvider
         }
     }
 
-    private static UsageMetric? ReadPercent(JsonElement plan, string property, DateTimeOffset? reset)
+    private static UsageSnapshot ParseDashboardUsage(string body, DateTimeOffset? reset, int? durationMins)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return ParsePlanUsageElement(doc.RootElement, reset, durationMins);
+        }
+        catch (JsonException ex)
+        {
+            return UsageSnapshot.FromError(string.Format(Strings.Error_ParseFormat, ex.Message));
+        }
+    }
+
+    private static UsageSnapshot ParsePlanUsageElement(JsonElement root, DateTimeOffset? reset, int? durationMins)
+    {
+        if (!root.TryGetProperty("planUsage", out JsonElement plan) || plan.ValueKind != JsonValueKind.Object)
+            return UsageSnapshot.FromError(Strings.Cursor_ResponseMissingPlan);
+
+        UsageMetric? auto = ReadPercent(plan, "autoPercentUsed", reset, durationMins);
+        UsageMetric? api = ReadPercent(plan, "apiPercentUsed", reset, durationMins);
+        UsageMetric? total = ReadPercent(plan, "totalPercentUsed", reset, durationMins);
+
+        var windows = new List<UsageWindow>();
+        if (auto is not null)
+            windows.Add(new UsageWindow("autoPercentUsed", Strings.Cursor_WindowAuto, auto, LongDate: true));
+        if (api is not null)
+            windows.Add(new UsageWindow("apiPercentUsed", Strings.Cursor_WindowApi, api, LongDate: true));
+        if (total is not null && windows.Count == 0)
+            windows.Add(new UsageWindow("totalPercentUsed", Strings.Cursor_WindowOverall, total, LongDate: true));
+
+        if (windows.Count == 0)
+            return UsageSnapshot.FromError(Strings.Cursor_ResponseMissingPlan);
+
+        return new UsageSnapshot
+        {
+            FiveHour = auto ?? total,
+            Weekly = api ?? total,
+            Windows = windows,
+        };
+    }
+
+    private static UsageMetric? ReadPercent(JsonElement plan, string property, DateTimeOffset? reset, int? durationMins)
     {
         if (!plan.TryGetProperty(property, out JsonElement el) || el.ValueKind != JsonValueKind.Number)
             return null;
-        return new UsageMetric(el.GetDouble(), reset);
+        return new UsageMetric(Math.Clamp(el.GetDouble(), 0, 100), reset, durationMins);
     }
 
-    /// Builds the WorkosCursorSessionToken cookie value: `{userId}%3A%3A{jwt}`.
-    /// The user ID is extracted from the JWT's `sub` claim (format `auth0|USERID`),
-    /// and also returned separately so callers can use it as a query parameter.
-    private static (string? sessionToken, string? userId, string? error) BuildSessionToken()
+    private static long? ReadUnixMs(JsonElement root, string property)
     {
-        (string? jwt, string? error) = ReadAccessTokenJwt();
-        if (jwt is null) return (null, null, error);
-
-        if (!TryExtractUserId(jwt, out string? userId, out string? jwtError))
-            return (null, null, jwtError);
-
-        return ($"{userId}%3A%3A{jwt}", userId, null);
+        if (!root.TryGetProperty(property, out JsonElement el))
+            return null;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out long num))
+            return num;
+        if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), out long parsed))
+            return parsed;
+        return null;
     }
 
-    private static (string? jwt, string? error) ReadAccessTokenJwt()
+    private static (string? Token, string? Error) ResolveAccessToken()
+    {
+        string? envToken = Environment.GetEnvironmentVariable("CURSOR_AUTH_TOKEN")?.Trim();
+        if (!string.IsNullOrEmpty(envToken))
+            return (envToken, null);
+
+        string? cliToken = TryReadCliConfigToken();
+        if (!string.IsNullOrEmpty(cliToken))
+            return (cliToken, null);
+
+        return ReadStateDbAccessToken();
+    }
+
+    private static string? TryReadCliConfigToken()
+    {
+        if (!File.Exists(CliConfigPath))
+            return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(CliConfigPath));
+            if (doc.RootElement.TryGetProperty("authInfo", out JsonElement auth) && auth.ValueKind == JsonValueKind.Object)
+            {
+                foreach (string key in new[] { "accessToken", "token", "authToken" })
+                {
+                    if (auth.TryGetProperty(key, out JsonElement el) && el.ValueKind == JsonValueKind.String)
+                    {
+                        string? value = el.GetString()?.Trim();
+                        if (!string.IsNullOrEmpty(value))
+                            return value;
+                    }
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static (string? Token, string? Error) ReadStateDbAccessToken()
     {
         if (!File.Exists(StateDbPath))
             return (null, Strings.Cursor_DbNotFound);
 
-        // Open read-only with shared cache so an open Cursor instance doesn't block us.
         var connStr = new SqliteConnectionStringBuilder
         {
             DataSource = StateDbPath,
@@ -185,8 +319,7 @@ public sealed class CursorUsageProvider : IUsageProvider
             conn.Open();
             using var cmd = conn.CreateCommand();
             cmd.CommandText = "SELECT value FROM ItemTable WHERE key = 'cursorAuth/accessToken'";
-            object? raw = cmd.ExecuteScalar();
-            string? token = raw as string;
+            string? token = cmd.ExecuteScalar() as string;
             return string.IsNullOrEmpty(token)
                 ? (null, Strings.Cursor_CredEmpty)
                 : (token, null);
@@ -223,7 +356,6 @@ public sealed class CursorUsageProvider : IUsageProvider
                 error = Strings.Jwt_EmptySub;
                 return false;
             }
-            // sub format is e.g. "auth0|USERID" — take the segment after the bar.
             int bar = subValue.IndexOf('|');
             userId = bar >= 0 ? subValue[(bar + 1)..] : subValue;
             return !string.IsNullOrEmpty(userId);

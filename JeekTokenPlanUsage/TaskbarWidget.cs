@@ -21,8 +21,8 @@ internal sealed class TaskbarWidget : IDisposable
     /// both rows so the label stays legible); Accent is the per-window bar shade.
     public sealed record Cell(string Label, Color LabelColor, Color Accent, double? Percent, bool IsError, DateTimeOffset? ResetsAt);
 
-    /// One provider column: its primary window (top row) and secondary (bottom row).
-    public sealed record Column(Cell Primary, Cell Secondary);
+    /// One provider column: its primary window (top row) and optional secondary (bottom row).
+    public sealed record Column(Cell Primary, Cell? Secondary);
 
     // Layout, in device-independent pixels (scaled by DPI at render time).
     private const int Pad = 5;
@@ -309,7 +309,7 @@ internal sealed class TaskbarWidget : IDisposable
     {
         var sb = new System.Text.StringBuilder();
         foreach (Column c in _columns)
-            sb.Append(RemainText(c.Primary)).Append('|').Append(RemainText(c.Secondary)).Append(';');
+            sb.Append(RemainText(c.Primary)).Append('|').Append(c.Secondary is null ? string.Empty : RemainText(c.Secondary)).Append(';');
         return sb.ToString();
     }
 
@@ -397,13 +397,13 @@ internal sealed class TaskbarWidget : IDisposable
                 Column c = _columns[ci];
                 colLabelW[ci] = Ceil(Math.Max(
                     mg.MeasureString(c.Primary.Label, font, PointF.Empty, meas).Width,
-                    mg.MeasureString(c.Secondary.Label, font, PointF.Empty, meas).Width)) + Sc(2);
+                    c.Secondary is null ? 0f : mg.MeasureString(c.Secondary.Label, font, PointF.Empty, meas).Width)) + Sc(2);
                 colPctW[ci] = Ceil(Math.Max(
                     mg.MeasureString(PctText(c.Primary), boldFont, PointF.Empty, meas).Width,
-                    mg.MeasureString(PctText(c.Secondary), boldFont, PointF.Empty, meas).Width)) + Sc(2);
+                    c.Secondary is null ? 0f : mg.MeasureString(PctText(c.Secondary), boldFont, PointF.Empty, meas).Width)) + Sc(2);
                 float r = Math.Max(
                     mg.MeasureString(RemainText(c.Primary), font, PointF.Empty, meas).Width,
-                    mg.MeasureString(RemainText(c.Secondary), font, PointF.Empty, meas).Width);
+                    c.Secondary is null ? 0f : mg.MeasureString(RemainText(c.Secondary), font, PointF.Empty, meas).Width);
                 // Zero when this provider has no reset time — the column collapses away.
                 colRemainW[ci] = r > 0 ? Ceil(r) + Sc(2) : 0;
             }
@@ -463,10 +463,19 @@ internal sealed class TaskbarWidget : IDisposable
                 Column c = _columns[ci];
                 int lw = colLabelW[ci], pw = colPctW[ci], rw = colRemainW[ci];
                 int prg = rw > 0 ? Sc(PctRemainGap) : 0;
-                DrawCell(g, font, boldFont, c.Primary, x, row1, rowH, lw, labelGap, barW, barH, barPctGap, pw,
-                    prg, rw, trackColor, dark);
-                DrawCell(g, font, boldFont, c.Secondary, x, row2, rowH, lw, labelGap, barW, barH, barPctGap, pw,
-                    prg, rw, trackColor, dark);
+                if (c.Secondary is null)
+                {
+                    int centeredY = (_height - rowH) / 2;
+                    DrawCell(g, font, boldFont, c.Primary, x, centeredY, rowH, lw, labelGap, barW, barH, barPctGap, pw,
+                        prg, rw, trackColor, dark);
+                }
+                else
+                {
+                    DrawCell(g, font, boldFont, c.Primary, x, row1, rowH, lw, labelGap, barW, barH, barPctGap, pw,
+                        prg, rw, trackColor, dark);
+                    DrawCell(g, font, boldFont, c.Secondary, x, row2, rowH, lw, labelGap, barW, barH, barPctGap, pw,
+                        prg, rw, trackColor, dark);
+                }
                 x += colCellW[ci] + colGap;
             }
         }

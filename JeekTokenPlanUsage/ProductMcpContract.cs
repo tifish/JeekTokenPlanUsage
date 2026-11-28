@@ -12,7 +12,7 @@ internal static class ProductMcpContract
     [
         Tool(
             "get_usage",
-            "Return current Claude, Codex, Cursor, and Grok plan usage from the tray app.",
+            "Return current Claude, Codex, Cursor, Antigravity, and Grok plan usage from the tray app.",
             new JsonObject
             {
                 ["provider"] = ProviderProp("Optional provider id. Omit it to return all providers."),
@@ -43,11 +43,12 @@ internal static class ProductMcpContract
                 {
                     ["type"] = "string",
                     ["enum"] = new JsonArray(
-                        "refresh", "set_paused", "set_provider_enabled", "set_icon_display",
-                        "set_poll_interval", "set_language", "set_theme", "set_threshold_notifications",
-                        "set_taskbar_widget", "set_startup", "set_auto_update", "set_proxy",
-                        "set_storage", "show_details", "hide_details", "toggle_details",
-                        "open_log", "check_update", "show_about", "exit_app"),
+                        "refresh", "set_paused", "set_provider_enabled", "set_provider_icons",
+                        "show_display_settings", "set_poll_interval", "set_language", "set_theme",
+                        "set_threshold_notifications", "set_taskbar_widget", "set_startup",
+                        "set_auto_update", "set_proxy", "set_storage", "show_details",
+                        "hide_details", "toggle_details", "open_log", "check_update",
+                        "show_about", "exit_app"),
                 },
                 ["provider"] = ProviderProp("Provider id for provider-specific actions."),
                 ["paused"] = Prop("boolean", "Required by set_paused."),
@@ -55,7 +56,13 @@ internal static class ProductMcpContract
                     "boolean",
                     "Required by set_provider_enabled, set_threshold_notifications, set_startup, and set_auto_update."),
                 ["visible"] = Prop("boolean", "Optional for set_taskbar_widget."),
-                ["mode"] = Prop("string", "Theme (system/light/dark), icon mode, proxy mode, or storage mode depending on the action."),
+                ["mode"] = Prop("string", "Theme (system/light/dark), proxy mode, or storage mode depending on the action."),
+                ["icons"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["items"] = new JsonObject { ["type"] = "string" },
+                    ["description"] = "Required by set_provider_icons. Specific tray icon ids for the provider (see allowedValues.providerIconOptions); pass [] to hide all icons for that provider.",
+                },
                 ["minutes"] = Prop("integer", "Required by set_poll_interval."),
                 ["language"] = Prop(
                     "string", "Required by set_language. Use empty string to follow system UI language."),
@@ -84,7 +91,7 @@ internal static class ProductMcpContract
     private static JsonObject ProviderProp(string description) => new()
     {
         ["type"] = "string",
-        ["enum"] = new JsonArray("claude", "codex", "cursor", "grok"),
+        ["enum"] = new JsonArray("claude", "codex", "cursor", "antigravity", "grok"),
         ["description"] = description,
     };
 

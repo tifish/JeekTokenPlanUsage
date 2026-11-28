@@ -28,14 +28,23 @@ internal static class Strings
     public static string Menu_Pause => Get(nameof(Menu_Pause));
     public static string Menu_RefreshNow => Get(nameof(Menu_RefreshNow));
     public static string Menu_RunAtStartup => Get(nameof(Menu_RunAtStartup));
-    public static string Menu_ShowClaude => Get(nameof(Menu_ShowClaude));
-    public static string Menu_ShowCodex => Get(nameof(Menu_ShowCodex));
-    public static string Menu_ShowCursor => Get(nameof(Menu_ShowCursor));
-    public static string Menu_ShowGrok => Get(nameof(Menu_ShowGrok));
-    public static string Menu_IconDisplay => Get(nameof(Menu_IconDisplay));
-    public static string Menu_IconDisplayNone => Get(nameof(Menu_IconDisplayNone));
-    public static string Menu_IconDisplaySingle => Get(nameof(Menu_IconDisplaySingle));
-    public static string Menu_IconDisplayDouble => Get(nameof(Menu_IconDisplayDouble));
+    public static string Menu_DisplaySettings => Get(nameof(Menu_DisplaySettings));
+    public static string DisplaySettings_Title => Get(nameof(DisplaySettings_Title));
+    public static string DisplaySettings_Description => Get(nameof(DisplaySettings_Description));
+    public static string DisplaySettings_ProviderColumn => Get(nameof(DisplaySettings_ProviderColumn));
+    public static string DisplaySettings_IconsColumn => Get(nameof(DisplaySettings_IconsColumn));
+    public static string DisplaySettings_HideAllIcons => Get(nameof(DisplaySettings_HideAllIcons));
+    public static string DisplaySettings_ShowAllIcons => Get(nameof(DisplaySettings_ShowAllIcons));
+    public static string DisplaySettings_Ok => Get(nameof(DisplaySettings_Ok));
+    public static string DisplaySettings_Cancel => Get(nameof(DisplaySettings_Cancel));
+    public static string IconLabel_Session => Get(nameof(IconLabel_Session));
+    public static string IconLabel_Weekly => Get(nameof(IconLabel_Weekly));
+    public static string IconLabel_CursorAuto => Get(nameof(IconLabel_CursorAuto));
+    public static string IconLabel_CursorApi => Get(nameof(IconLabel_CursorApi));
+    public static string IconLabel_Gemini5h => Get(nameof(IconLabel_Gemini5h));
+    public static string IconLabel_GeminiWeekly => Get(nameof(IconLabel_GeminiWeekly));
+    public static string IconLabel_ClaudeGpt5h => Get(nameof(IconLabel_ClaudeGpt5h));
+    public static string IconLabel_ClaudeGptWeekly => Get(nameof(IconLabel_ClaudeGptWeekly));
     public static string Menu_RefreshInterval => Get(nameof(Menu_RefreshInterval));
     public static string Menu_Language => Get(nameof(Menu_Language));
     public static string Menu_LanguageAuto => Get(nameof(Menu_LanguageAuto));
@@ -139,4 +148,38 @@ internal static class Strings
     public static string Jwt_MissingSub => Get(nameof(Jwt_MissingSub));
     public static string Jwt_EmptySub => Get(nameof(Jwt_EmptySub));
     public static string Jwt_ParseFailedFormat => Get(nameof(Jwt_ParseFailedFormat));
+
+    public static string Cli_StartFailedFormat => Get(nameof(Cli_StartFailedFormat));
+    public static string Cli_TimeoutFormat => Get(nameof(Cli_TimeoutFormat));
+    public static string Cli_FailedFormat => Get(nameof(Cli_FailedFormat));
+
+    public static string Claude_CliNotFound => Get(nameof(Claude_CliNotFound));
+    public static string Claude_LimitsUnavailable => Get(nameof(Claude_LimitsUnavailable));
+    public static string Codex_CliNotFound => Get(nameof(Codex_CliNotFound));
+    public static string Grok_CliNotFound => Get(nameof(Grok_CliNotFound));
+
+    public static string Antigravity_CliNotFound => Get(nameof(Antigravity_CliNotFound));
+    public static string Antigravity_AuthRequired => Get(nameof(Antigravity_AuthRequired));
+    public static string Antigravity_AuthRequiredTitle => Get(nameof(Antigravity_AuthRequiredTitle));
+    public static string Antigravity_AuthRequiredBody => Get(nameof(Antigravity_AuthRequiredBody));
+    public static string Antigravity_ParseEmpty => Get(nameof(Antigravity_ParseEmpty));
+
+    public static string Window_Session => Get(nameof(Window_Session));
+    public static string Window_Weekly => Get(nameof(Window_Weekly));
+    public static string Window_Monthly => Get(nameof(Window_Monthly));
+    public static string Window_MonthlySpend => Get(nameof(Window_MonthlySpend));
+    public static string Window_MonthlyCreditLimit => Get(nameof(Window_MonthlyCreditLimit));
+    public static string Cursor_WindowAuto => Get(nameof(Cursor_WindowAuto));
+    public static string Cursor_WindowApi => Get(nameof(Cursor_WindowApi));
+    public static string Cursor_WindowOverall => Get(nameof(Cursor_WindowOverall));
+
+    public static string Panel_Left => Get(nameof(Panel_Left));
+    public static string Panel_ResetsNow => Get(nameof(Panel_ResetsNow));
+    public static string Panel_TooltipLeftWithPace => Get(nameof(Panel_TooltipLeftWithPace));
+    public static string Panel_TooltipLeftOnly => Get(nameof(Panel_TooltipLeftOnly));
+    public static string Panel_TooltipEvenPaceHint => Get(nameof(Panel_TooltipEvenPaceHint));
+    public static string Panel_TooltipResets => Get(nameof(Panel_TooltipResets));
+    public static string Panel_PaceAhead => Get(nameof(Panel_PaceAhead));
+    public static string Panel_PaceOn => Get(nameof(Panel_PaceOn));
+    public static string Panel_PaceUnder => Get(nameof(Panel_PaceUnder));
 }

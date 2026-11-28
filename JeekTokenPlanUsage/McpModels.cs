@@ -29,11 +29,14 @@ internal sealed record McpUsageWindow(
     string Id,
     string Label,
     double? Utilization,
-    DateTimeOffset? ResetsAt);
+    DateTimeOffset? ResetsAt,
+    int? RemainingPercent = null,
+    int? WindowDurationMinutes = null);
 
 internal sealed record McpUiState(
     DateTimeOffset GeneratedAt,
     bool DetailsVisible,
+    bool DisplaySettingsVisible,
     bool AnchorVisible,
     string LogPath,
     McpOperationState? Operation,
@@ -46,8 +49,9 @@ internal sealed record McpUiSettings(
     bool ShowClaude,
     bool ShowCodex,
     bool ShowCursor,
+    bool ShowAntigravity,
     bool ShowGrok,
-    string IconMode,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> ProviderIcons,
     int PollMinutes,
     string Language,
     string Theme,
@@ -67,7 +71,7 @@ internal sealed record McpUiSettings(
 
 internal sealed record McpUiAllowedValues(
     IReadOnlyList<string> Providers,
-    IReadOnlyList<string> IconModes,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> ProviderIconOptions,
     IReadOnlyList<int> PollMinutes,
     IReadOnlyList<string> Languages,
     IReadOnlyList<string> Themes,
@@ -83,6 +87,7 @@ internal sealed record McpUiActionRequest(
     bool? Enabled,
     bool? Visible,
     string? Mode,
+    IReadOnlyList<string>? Icons,
     int? Minutes,
     string? Language,
     int? Offset,

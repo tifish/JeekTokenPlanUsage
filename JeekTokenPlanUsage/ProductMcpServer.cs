@@ -43,7 +43,7 @@ internal static class ProductMcpServer
             DefaultPort = 0,
             Describe = () =>
                 "JeekTokenPlanUsage product MCP: token plan usage snapshots for Claude, "
-                + "Codex, Cursor, and Grok, plus tray-menu-equivalent UI actions.",
+                + "Codex, Cursor, Antigravity, and Grok, plus tray-menu-equivalent UI actions.",
             ToolListProvider = ProductMcpContract.BuildToolList,
         });
 
@@ -90,6 +90,7 @@ internal static class ProductMcpServer
             Enabled: ReadBool(args, "enabled"),
             Visible: ReadBool(args, "visible"),
             Mode: ReadString(args, "mode"),
+            Icons: ReadStringList(args, "icons"),
             Minutes: ReadInt(args, "minutes"),
             Language: ReadString(args, "language"),
             Offset: ReadInt(args, "offset"),
@@ -140,13 +141,17 @@ internal static class ProductMcpServer
     private static string FormatUiStateText(McpUiState state)
     {
         McpUiSettings s = state.Settings;
+        string providerIconsText = string.Join(
+            ", ",
+            s.ProviderIcons.Select(kv => $"{kv.Key}=[{string.Join(",", kv.Value)}]"));
         return string.Join(Environment.NewLine, new[]
         {
             $"generatedAt: {state.GeneratedAt:O}",
             $"paused: {s.Paused.ToString().ToLowerInvariant()}",
             $"detailsVisible: {state.DetailsVisible.ToString().ToLowerInvariant()}",
-            $"providers: claude={s.ShowClaude.ToString().ToLowerInvariant()}, codex={s.ShowCodex.ToString().ToLowerInvariant()}, cursor={s.ShowCursor.ToString().ToLowerInvariant()}, grok={s.ShowGrok.ToString().ToLowerInvariant()}",
-            $"iconMode: {s.IconMode}",
+            $"displaySettingsVisible: {state.DisplaySettingsVisible.ToString().ToLowerInvariant()}",
+            $"providers: claude={s.ShowClaude.ToString().ToLowerInvariant()}, codex={s.ShowCodex.ToString().ToLowerInvariant()}, cursor={s.ShowCursor.ToString().ToLowerInvariant()}, antigravity={s.ShowAntigravity.ToString().ToLowerInvariant()}, grok={s.ShowGrok.ToString().ToLowerInvariant()}",
+            $"providerIcons: {providerIconsText}",
             $"pollMinutes: {s.PollMinutes}",
             $"language: {(string.IsNullOrEmpty(s.Language) ? "system" : s.Language)}",
             $"notifications: {s.EnableThresholdNotifications.ToString().ToLowerInvariant()}",
@@ -166,6 +171,18 @@ internal static class ProductMcpServer
         args.TryGetPropertyValue(property, out JsonNode? node) && node is not null
             ? node.GetValue<string>()
             : null;
+
+    private static IReadOnlyList<string>? ReadStringList(JsonObject args, string property)
+    {
+        if (!args.TryGetPropertyValue(property, out JsonNode? node) || node is null)
+            return null;
+        if (node is not JsonArray arr)
+            throw new ArgumentException($"{property} must be an array of strings.");
+        var result = new List<string>(arr.Count);
+        foreach (JsonNode? item in arr)
+            result.Add(item?.GetValue<string>() ?? throw new ArgumentException($"{property} items must be strings."));
+        return result;
+    }
 
     private static bool? ReadBool(JsonObject args, string property) =>
         args.TryGetPropertyValue(property, out JsonNode? node) && node is not null

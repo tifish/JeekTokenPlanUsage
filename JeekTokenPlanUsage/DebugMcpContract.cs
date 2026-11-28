@@ -11,6 +11,21 @@ internal static class DebugMcpContract
     [
         Tool("probe_startup_shortcut", "Create, inspect and remove an isolated startup shortcut without changing the user's startup entries.", new JsonObject()),
         Tool("probe_adapter_installation", "Test first install, replacement with an open file, stale backup cleanup and timestamps in an isolated directory.", new JsonObject()),
+        Tool("probe_cli_parsers", "Verify Claude, Codex, Cursor, Antigravity (headless JSON and ConPTY), and Grok CLI parsers plus T3 Code pace calculations using synthetic payloads.", new JsonObject()),
+        Tool(
+            "probe_details_panel",
+            "Render an isolated T3 Code-style DetailsForm with synthetic multi-provider usage cards and optionally save PNG screenshots for visual inspection.",
+            new JsonObject
+            {
+                ["saveScreenshots"] = Prop("boolean", "When true, saves rendered dark and light PNGs under TEMP and returns their paths."),
+            }),
+        Tool(
+            "probe_display_settings_dialog",
+            "Verify legacy IconMode migration, isolated DisplaySettingsForm control interactions, and dark/light rendering without modifying live settings.",
+            new JsonObject
+            {
+                ["saveScreenshots"] = Prop("boolean", "When true, saves rendered dark and light PNGs under TEMP and returns their paths."),
+            }),
         Tool(
             "probe_dependencies",
             "Verify managed/native SQLite loading and a parameterized Unicode read/write in a private in-memory database; returns versions and roundTrip. No credentials or live databases are accessed.",

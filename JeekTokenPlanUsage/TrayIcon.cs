@@ -60,7 +60,7 @@ internal sealed class TrayIcon : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool Shell_NotifyIconW(int dwMessage, ref NOTIFYICONDATAW lpData);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -94,6 +94,7 @@ internal sealed class TrayIcon : IDisposable
     private string _text = string.Empty;
     private bool _visible;
     private bool _added;
+    private bool _addFailureLogged;
     private bool _disposed;
 
     public TrayIcon(Guid guid, ContextMenuStrip? menu)
@@ -112,6 +113,8 @@ internal sealed class TrayIcon : IDisposable
             {
                 if (_added)
                     RefreshRegistration();
+                else if (_visible)
+                    Add();
             }
             finally
             {
@@ -120,6 +123,8 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
+    public string CurrentText => _text;
+
     public string Text
     {
         set
@@ -127,6 +132,8 @@ internal sealed class TrayIcon : IDisposable
             SetText(value);
             if (_added)
                 RefreshRegistration();
+            else if (_visible)
+                Add();
         }
     }
 
@@ -138,6 +145,8 @@ internal sealed class TrayIcon : IDisposable
             SetText(text);
             if (_added)
                 RefreshRegistration();
+            else if (_visible)
+                Add();
         }
         finally
         {
@@ -179,7 +188,11 @@ internal sealed class TrayIcon : IDisposable
         get => _visible;
         set
         {
-            if (_visible == value) return;
+            if (_visible == value)
+            {
+                if (value && !_added) Add();
+                return;
+            }
             _visible = value;
             if (value) Add();
             else Remove();
@@ -214,9 +227,18 @@ internal sealed class TrayIcon : IDisposable
             var del = BuildData(NIF_GUID);
             Shell_NotifyIconW(NIM_DELETE, ref del);
             if (!Shell_NotifyIconW(NIM_ADD, ref data))
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (!_addFailureLogged)
+                {
+                    _addFailureLogged = true;
+                    Log.Warn($"TrayIcon Shell_NotifyIconW(NIM_ADD) failed for {_guid}: win32={err}");
+                }
                 return;
+            }
         }
         _added = true;
+        _addFailureLogged = false;
 
         var ver = BuildData(NIF_GUID);
         ver.uVersion = NOTIFYICON_VERSION_4;

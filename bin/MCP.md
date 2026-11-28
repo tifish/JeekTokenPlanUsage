@@ -70,7 +70,7 @@ Two independent endpoints share the transport but never share tools:
 Returns the current cached usage snapshot.
 
 ```json
-{ "provider": "claude | codex | cursor | grok", "refresh": false }
+{ "provider": "claude | codex | cursor | antigravity | grok", "refresh": false }
 ```
 
 Both arguments are optional. Omit `provider` to return all providers.
@@ -82,8 +82,9 @@ the updated snapshot.
 
 ### `get_ui_state`
 
-Returns the current tray UI and settings state: `detailsVisible`,
-`anchorVisible`, `logPath`, `settings`, `allowedValues`, and the latest `operation`
+Returns the current tray UI and settings state: `detailsVisible`, `displaySettingsVisible`,
+`anchorVisible`, `logPath`, `settings` (including per-provider `providerIcons`), `allowedValues`
+(including `providerIconOptions`), and the latest `operation`
 (id, action, status, message). Poll the operation until completed, cancelled, postponed or failed.
 `awaiting_user` means the active GUI confirmation needs the user; tools cannot approve it.
 
@@ -96,7 +97,8 @@ Invokes a tray-menu-equivalent action on the UI thread.
 | `refresh` | optional `provider` |
 | `set_paused` | `paused` |
 | `set_provider_enabled` | `provider`, `enabled` |
-| `set_icon_display` | `mode`: `none`, `single`, `double` |
+| `set_provider_icons` | `provider`, `icons`: array of provider icon ids (see `allowedValues.providerIconOptions`, or `[]` to hide all icons for that provider) |
+| `show_display_settings` | none (opens the combined Providers & icons dialog) |
 | `set_poll_interval` | `minutes`: `1`, `2`, `3`, `5`, `10` |
 | `set_theme` | `mode`: `system`, `light`, `dark` |
 | `set_language` | `language`: `""`, `zh-CN`, `en` |
@@ -116,6 +118,12 @@ Invokes a tray-menu-equivalent action on the UI thread.
 argument is ignored and cannot authorize installation.
 
 ## Debug Tools (Debug builds only)
+
+`probe_cli_parsers` verifies the Claude (`control_response`), Codex (`account/rateLimits/read`), Cursor (`GetCurrentPeriodUsage`), Grok (`_x.ai/billing`), and Antigravity (`agy -p /usage --output-format json` + `VtScreenBuffer` ConPTY fallback) parsers plus T3 Code pace calculations against synthetic payloads.
+
+`probe_details_panel` renders an isolated T3 Code-style `DetailsForm` with synthetic multi-provider usage cards in dark and light themes; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%` for inspection.
+
+`probe_display_settings_dialog` verifies legacy `IconMode` migration, isolated `DisplaySettingsForm` checkbox/button interactions, and dark/light dialog rendering; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%`.
 
 `probe_dependencies` takes no arguments and checks the deployed SQLite libraries
 with a parameterized Unicode read/write in a private in-memory database. It

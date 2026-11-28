@@ -4,13 +4,13 @@ using System.Runtime.InteropServices;
 
 namespace JeekTokenPlanUsage;
 
-/// Renders a tray icon as a colored rounded badge whose background color identifies
-/// the provider + window, with a large white percentage number. When usage is high
-/// the number turns amber as a warning.
+/// Renders a tray icon as a colored rounded badge whose border color identifies
+/// the provider + window, with a large white remaining-quota percentage number.
+/// When remaining quota is low (<= 20%) the number turns amber as a warning.
 public static class IconRenderer
 {
     private const int Size = 48;
-    private const int WarnThreshold = 80;
+    private const int LowRemainingWarnThreshold = 20;
 
     private const float FrameThickness = 5f;
 
@@ -24,30 +24,32 @@ public static class IconRenderer
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr handle);
 
+    /// Formats a remaining-quota percentage for the tray badge and determines
+    /// whether the low-remaining amber warning applies.
+    internal static (string Text, bool IsWarn) FormatRemainingBadge(
+        double? remainingPercent,
+        bool isError,
+        string placeholder = "--")
+    {
+        if (isError || remainingPercent is null)
+            return (placeholder, false);
+
+        int value = Math.Clamp((int)Math.Round(remainingPercent.Value), 0, 100);
+        return (value.ToString(), value <= LowRemainingWarnThreshold);
+    }
+
     /// Builds an icon whose colored frame identifies the provider/window; the interior
-    /// is transparent and the number is drawn white (or red when usage is high) so it
-    /// stays legible. The caller owns the returned Icon and must dispose it.
+    /// is dark and the remaining-quota percentage is drawn white (or amber when <= 20%
+    /// remains) so it stays legible. The caller owns the returned Icon and must dispose it.
     public static Icon Render(
         Color frameColor,
-        double? percent,
+        double? remainingPercent,
         bool isError,
         string placeholder = "--",
         bool isPaused = false)
     {
-        string text;
-        Color textColor;
-
-        if (isError || percent is null)
-        {
-            text = placeholder;
-            textColor = White;
-        }
-        else
-        {
-            int value = (int)Math.Round(percent.Value);
-            text = value >= 100 ? "100" : value.ToString();
-            textColor = value >= WarnThreshold ? WarnAmber : White;
-        }
+        (string text, bool isWarn) = FormatRemainingBadge(remainingPercent, isError, placeholder);
+        Color textColor = isWarn ? WarnAmber : White;
 
         using var bmp = new Bitmap(Size, Size);
         using (Graphics g = Graphics.FromImage(bmp))

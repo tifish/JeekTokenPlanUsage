@@ -21,29 +21,56 @@
   <data name="Menu_RunAtStartup" xml:space="preserve">
     <value>开机启动</value>
   </data>
-  <data name="Menu_ShowClaude" xml:space="preserve">
-    <value>显示 Claude 用量</value>
+  <data name="Menu_DisplaySettings" xml:space="preserve">
+    <value>Provider 与图标…</value>
   </data>
-  <data name="Menu_ShowCodex" xml:space="preserve">
-    <value>显示 Codex 用量</value>
+  <data name="DisplaySettings_Title" xml:space="preserve">
+    <value>Provider 与图标</value>
   </data>
-  <data name="Menu_ShowCursor" xml:space="preserve">
-    <value>显示 Cursor 用量</value>
+  <data name="DisplaySettings_Description" xml:space="preserve">
+    <value>选择要显示的 Provider 以及在系统托盘中具体显示的图标。</value>
   </data>
-  <data name="Menu_ShowGrok" xml:space="preserve">
-    <value>显示 Grok 用量</value>
+  <data name="DisplaySettings_ProviderColumn" xml:space="preserve">
+    <value>Provider</value>
   </data>
-  <data name="Menu_IconDisplay" xml:space="preserve">
-    <value>图标显示</value>
+  <data name="DisplaySettings_IconsColumn" xml:space="preserve">
+    <value>托盘图标</value>
   </data>
-  <data name="Menu_IconDisplayNone" xml:space="preserve">
-    <value>不显示</value>
+  <data name="DisplaySettings_HideAllIcons" xml:space="preserve">
+    <value>隐藏全部图标</value>
   </data>
-  <data name="Menu_IconDisplaySingle" xml:space="preserve">
-    <value>一个</value>
+  <data name="DisplaySettings_ShowAllIcons" xml:space="preserve">
+    <value>显示全部图标</value>
   </data>
-  <data name="Menu_IconDisplayDouble" xml:space="preserve">
-    <value>两个</value>
+  <data name="DisplaySettings_Ok" xml:space="preserve">
+    <value>确定</value>
+  </data>
+  <data name="DisplaySettings_Cancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="IconLabel_Session" xml:space="preserve">
+    <value>5h · 5小时</value>
+  </data>
+  <data name="IconLabel_Weekly" xml:space="preserve">
+    <value>7d · 每周</value>
+  </data>
+  <data name="IconLabel_CursorAuto" xml:space="preserve">
+    <value>Auto · Cursor</value>
+  </data>
+  <data name="IconLabel_CursorApi" xml:space="preserve">
+    <value>API · 第三方</value>
+  </data>
+  <data name="IconLabel_Gemini5h" xml:space="preserve">
+    <value>Gemini · 5小时</value>
+  </data>
+  <data name="IconLabel_GeminiWeekly" xml:space="preserve">
+    <value>Gemini · 每周</value>
+  </data>
+  <data name="IconLabel_ClaudeGpt5h" xml:space="preserve">
+    <value>Claude &amp; GPT · 5小时</value>
+  </data>
+  <data name="IconLabel_ClaudeGptWeekly" xml:space="preserve">
+    <value>Claude &amp; GPT · 每周</value>
   </data>
   <data name="Menu_RefreshInterval" xml:space="preserve">
     <value>刷新间隔</value>
@@ -326,4 +353,33 @@
   <data name="Update_Ready" xml:space="preserve"><value>更新已准备就绪，是否立即重启并安装？</value></data>
   <data name="Update_Install" xml:space="preserve"><value>重启并安装</value></data>
   <data name="Update_Later" xml:space="preserve"><value>稍后</value></data>
+  <data name="Cli_StartFailedFormat" xml:space="preserve"><value>启动 {0} CLI 失败: {1}</value></data>
+  <data name="Cli_TimeoutFormat" xml:space="preserve"><value>{0} CLI 响应超时</value></data>
+  <data name="Cli_FailedFormat" xml:space="preserve"><value>{0} CLI 执行失败 (退出码 {1})</value></data>
+  <data name="Claude_CliNotFound" xml:space="preserve"><value>未找到 Claude CLI（请安装 claude 并执行 /login）</value></data>
+  <data name="Claude_LimitsUnavailable" xml:space="preserve"><value>Claude CLI 未返回订阅配额</value></data>
+  <data name="Codex_CliNotFound" xml:space="preserve"><value>未找到 Codex CLI（请安装 codex 并登录）</value></data>
+  <data name="Grok_CliNotFound" xml:space="preserve"><value>未找到 Grok CLI（请安装 grok 并运行 grok login）</value></data>
+  <data name="Antigravity_CliNotFound" xml:space="preserve"><value>未找到 Antigravity CLI (agy)</value></data>
+  <data name="Antigravity_AuthRequired" xml:space="preserve"><value>需要登录，请在终端运行 agy 完成登录</value></data>
+  <data name="Antigravity_AuthRequiredTitle" xml:space="preserve"><value>需要登录 Antigravity</value></data>
+  <data name="Antigravity_AuthRequiredBody" xml:space="preserve"><value>请在终端运行 'agy' 完成登录，然后刷新本应用。</value></data>
+  <data name="Antigravity_ParseEmpty" xml:space="preserve"><value>未能从 agy /usage 解析出配额数据</value></data>
+  <data name="Window_Session" xml:space="preserve"><value>5小时会话</value></data>
+  <data name="Window_Weekly" xml:space="preserve"><value>每周</value></data>
+  <data name="Window_Monthly" xml:space="preserve"><value>每月</value></data>
+  <data name="Window_MonthlySpend" xml:space="preserve"><value>月度超额</value></data>
+  <data name="Window_MonthlyCreditLimit" xml:space="preserve"><value>月度额度</value></data>
+  <data name="Cursor_WindowAuto" xml:space="preserve"><value>Cursor 模型</value></data>
+  <data name="Cursor_WindowApi" xml:space="preserve"><value>第三方模型</value></data>
+  <data name="Cursor_WindowOverall" xml:space="preserve"><value>总配额</value></data>
+  <data name="Panel_Left" xml:space="preserve"><value>剩余</value></data>
+  <data name="Panel_ResetsNow" xml:space="preserve"><value>即将重置</value></data>
+  <data name="Panel_TooltipLeftWithPace" xml:space="preserve"><value>剩余 {0}% · 窗口剩余时间 {1}%</value></data>
+  <data name="Panel_TooltipLeftOnly" xml:space="preserve"><value>剩余 {0}%</value></data>
+  <data name="Panel_TooltipEvenPaceHint" xml:space="preserve"><value>竖线表示按时间匀速消耗时的预期位置。</value></data>
+  <data name="Panel_TooltipResets" xml:space="preserve"><value>重置时间 {0} · {1}后</value></data>
+  <data name="Panel_PaceAhead" xml:space="preserve"><value>消耗偏快：快于窗口时间进度</value></data>
+  <data name="Panel_PaceOn" xml:space="preserve"><value>消耗平稳：与窗口时间基本一致</value></data>
+  <data name="Panel_PaceUnder" xml:space="preserve"><value>余量充足：慢于窗口时间进度</value></data>
 </root>

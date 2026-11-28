@@ -7,7 +7,9 @@
   - Automatically build and launch the program **as Debug** (e.g. `Run.cmd` or `dotnet build` without `-c Release`). Debug MCP only listens in Debug builds.
     - Do **not** use root `Build.cmd` for this loop: it is the **Release** ship script (cleans `bin`, strips PDBs). Use it for packaging/deploy, not agent feature testing.
     - If the program from the current worktree is already running, kill only the process whose executable path matches this worktree, then run it again. Leave Debug instances from other worktrees running.
+    - Launch the Debug executable on the user's interactive desktop via `windows-mcp` (detached via `explorer.exe` so agent/server restarts do not terminate it).
   - Use the current worktree's Debug MCP (`JeekTokenPlanUsageDebugMcp.cmd` at the repo root, which starts the fixed per-user `JeekTokenPlanUsageMcp.exe` with `--surface debug --app <this worktree\bin\JeekTokenPlanUsage.exe>` and forwards stdio to this worktree's named pipe) to test the feature or bug, if anything wrong, try to fix it and test again, until all done.
+  - Automatically commit and push changes after verification passes.
 - When reading code, logs and the Debug MCP are not enough to locate a problem, use a debugger:
   - Use netcoredbg on the Debug build to set breakpoints, step, and inspect variables; feed it a command script via stdin, and drive the program to the breakpoint through the Debug MCP.
   - Use dotnet-dump to analyze hangs and crashes.
@@ -39,6 +41,7 @@ See [bin/MCP.md](bin/MCP.md) for tool usage.
 - [Claude 用量获取](Docs/ClaudeUsage.md)
 - [Codex 用量获取](Docs/CodexUsage.md)
 - [Cursor 用量获取](Docs/CursorUsage.md)
+- [Antigravity 用量获取](Docs/AntigravityUsage.md)
 - [Grok 用量获取](Docs/GrokUsage.md)
 - [自动更新](Docs/AutoUpdate.md)
 - [MCP 接口](Docs/Mcp.md)

@@ -1,33 +1,27 @@
 using System.Diagnostics;
-using System.Net;
-using System.Net.Http.Headers;
 using System.Text.Json;
 using JeekTokenPlanUsage.Resources;
 
 namespace JeekTokenPlanUsage;
 
-/// Reads Grok (SuperGrok / Grok Build) usage from the CLI chat-proxy billing
-/// endpoints, using the OAuth session stored by the Grok CLI in ~/.grok/auth.json.
-///
-/// Two parallel GETs:
-///   /v1/billing?format=credits  → SuperGrok weekly pool + reset window
-///   /v1/billing                 → monthly included credits (used / limit)
-///
-/// On 401, refreshes the access token via the OIDC token endpoint (or a light
-/// Grok CLI call) and retries once — same recovery shape as Codex.
+/// Reads Grok (SuperGrok / Grok Build) usage via the Grok CLI ACP stdio server
+/// (`grok agent stdio` -> JSON-RPC `initialize` -> `_x.ai/billing`), avoiding
+/// direct HTTP calls and manual auth.json token management.
 public sealed class GrokUsageProvider : IUsageProvider
 {
-    private const string BillingUrl = "https://cli-chat-proxy.grok.com/v1/billing";
-    private const string TokenUrl = "https://auth.x.ai/oauth2/token";
-    private const string ClientVersion = "0.2.93";
-    private const int CliRefreshTimeoutSeconds = 30;
+    private const int WeeklyDurationMinutes = 7 * 24 * 60;
+    private const int MonthlyDurationMinutes = 30 * 24 * 60;
+    private const int ProbeTimeoutSeconds = 25;
+
+    private static readonly Uri ProxyProbeUri = new("https://cli-chat-proxy.grok.com/");
 
     private static readonly string AuthPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         ".grok",
         "auth.json");
 
-    public static bool HasLocalCredentials() => File.Exists(AuthPath);
+    public static bool HasLocalCredentials() =>
+        ResolveGrokPath() is not null && File.Exists(AuthPath);
 
     public static string CredentialWatchSignature()
     {
@@ -45,154 +39,95 @@ public sealed class GrokUsageProvider : IUsageProvider
         }
     }
 
-    private readonly HttpClient _http;
-
-    public GrokUsageProvider()
-    {
-        _http = new HttpClient(AppProxy.CreateHandler()) { Timeout = TimeSpan.FromSeconds(20) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd($"JeekTokenPlanUsage/1.0 (grok-cli/{ClientVersion})");
-    }
-
     public string Name => "Grok";
 
     public async Task<UsageSnapshot> GetUsageAsync(CancellationToken ct)
     {
-        GrokAuth? auth = ReadAuth(out string? credError);
-        if (auth is null)
-            return UsageSnapshot.FromError(credError ?? Strings.Grok_ReadCredFailed, UsageErrorKind.Auth);
-
-        if (IsExpired(auth))
+        string? grokPath = ResolveGrokPath();
+        if (grokPath is null)
         {
-            Log.Info("Grok access token expired; attempting refresh before poll");
-            auth = await RefreshAndRereadAsync(auth, ct);
-            if (auth is null)
-                return UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth);
+            Log.Warn("Grok CLI not found");
+            return UsageSnapshot.FromError(Strings.Grok_CliNotFound);
         }
 
-        FetchResult result = await FetchBillingAsync(auth, ct);
-        if (result.AuthFailed)
-        {
-            Log.Warn("Grok billing auth failed; attempting token refresh");
-            GrokAuth? refreshed = await RefreshAndRereadAsync(auth, ct);
-            if (refreshed is null || string.Equals(refreshed.AccessToken, auth.AccessToken, StringComparison.Ordinal))
-            {
-                Log.Warn("Grok auth retry skipped: refreshed credential unavailable or unchanged");
-                return UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth);
-            }
+        Log.Info($"Grok usage probe via CLI stdio: {Path.GetFileName(grokPath)} agent stdio");
+        ProcessStartInfo psi = CliProcessHelper.CreateStartInfo(
+            grokPath,
+            new[] { "agent", "stdio" },
+            ProxyProbeUri);
 
-            result = await FetchBillingAsync(refreshed, ct);
+        using var process = new Process { StartInfo = psi };
+        try
+        {
+            if (!process.Start())
+                return UsageSnapshot.FromError(Strings.Error_FetchUsage);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Grok CLI start failed: {ex.Message}");
+            return UsageSnapshot.FromError(string.Format(Strings.Cli_StartFailedFormat, "grok", ex.Message));
         }
 
-        if (result.AuthFailed)
-            return UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth);
-        if (result.Snapshot is not null)
-        {
-            double week = result.Snapshot.FiveHour?.Utilization ?? -1;
-            double month = result.Snapshot.Weekly?.Utilization ?? -1;
-            Log.Info($"Grok usage refreshed: week={week:0.##}% month={month:0.##}%");
-            return result.Snapshot;
-        }
-        return UsageSnapshot.FromError(result.Error ?? Strings.Error_FetchUsage);
-    }
-
-    private async Task<GrokAuth?> RefreshAndRereadAsync(GrokAuth previous, CancellationToken ct)
-    {
-        // Prefer a silent OIDC refresh so we don't spawn a CLI process on every 401.
-        bool oidcOk = await TryOidcRefreshAsync(previous, ct);
-        if (!oidcOk)
-            RefreshViaCli();
-
-        GrokAuth? next = ReadAuth(out _);
-        if (next is null)
-            return null;
-        if (string.Equals(next.AccessToken, previous.AccessToken, StringComparison.Ordinal) && IsExpired(next))
-            return null;
-        return next;
-    }
-
-    private async Task<FetchResult> FetchBillingAsync(GrokAuth auth, CancellationToken ct)
-    {
-        // Weekly SuperGrok pool + monthly included credits in parallel.
-        Task<(string? body, string? error, bool authFailed)> creditsTask =
-            GetBillingAsync($"{BillingUrl}?format=credits", auth, ct);
-        Task<(string? body, string? error, bool authFailed)> monthlyTask =
-            GetBillingAsync(BillingUrl, auth, ct);
-
-        (string? creditsBody, string? creditsError, bool creditsAuth) = await creditsTask;
-        (string? monthlyBody, string? monthlyError, bool monthlyAuth) = await monthlyTask;
-
-        if (creditsAuth || monthlyAuth)
-            return FetchResult.Auth();
-
-        if (creditsBody is null && monthlyBody is null)
-            return FetchResult.Failed(creditsError ?? monthlyError ?? Strings.Error_FetchUsage);
-
-        return FetchResult.Ok(Parse(creditsBody, monthlyBody));
-    }
-
-    private async Task<(string? body, string? error, bool authFailed)> GetBillingAsync(
-        string url, GrokAuth auth, CancellationToken ct)
-    {
-        using var req = new HttpRequestMessage(HttpMethod.Get, url);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
-        if (!string.IsNullOrEmpty(auth.UserId))
-            req.Headers.TryAddWithoutValidation("x-userid", auth.UserId);
-        req.Headers.TryAddWithoutValidation("x-grok-client-version", ClientVersion);
-        req.Headers.Accept.ParseAdd("application/json");
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(ProbeTimeoutSeconds));
 
         try
         {
-            using HttpResponseMessage resp = await _http.SendAsync(req, ct);
+            await WriteLineAsync(
+                process.StandardInput,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"JeekTokenPlanUsage\",\"version\":\"1.0\"},\"clientCapabilities\":{}}}",
+                timeoutCts.Token);
 
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            JsonDocument? initResp = await ReadJsonRpcResponseAsync(process.StandardOutput, 1, timeoutCts.Token);
+            if (initResp is null)
+                return BuildExitError(process, await SafeReadStderrAsync(stderrTask));
+            initResp.Dispose();
+
+            await WriteLineAsync(
+                process.StandardInput,
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"_x.ai/billing\",\"params\":{}}",
+                timeoutCts.Token);
+
+            JsonDocument? billingResp = await ReadJsonRpcResponseAsync(process.StandardOutput, 2, timeoutCts.Token);
+            if (billingResp is null)
+                return BuildExitError(process, await SafeReadStderrAsync(stderrTask));
+
+            using (billingResp)
             {
-                Log.Warn($"Grok billing auth error HTTP {(int)resp.StatusCode} for {url}");
-                return (null, null, true);
+                UsageSnapshot snap = ParseBillingRpcElement(billingResp.RootElement);
+                if (snap.Error is null)
+                {
+                    double primary = snap.FiveHour?.Utilization ?? -1;
+                    Log.Info($"Grok CLI usage refreshed: primary={primary:0.##}% windows={snap.Windows?.Count ?? 0}");
+                }
+                else
+                {
+                    Log.Warn($"Grok CLI usage returned error: {snap.Error}");
+                }
+                return snap;
             }
-
-            if (resp.StatusCode == HttpStatusCode.TooManyRequests)
-            {
-                Log.Warn("Grok billing HTTP 429");
-                return (null, Strings.Error_RateLimit429, false);
-            }
-
-            if (!resp.IsSuccessStatusCode)
-            {
-                Log.Warn($"Grok billing HTTP {(int)resp.StatusCode} for {url}");
-                return (null, $"HTTP {(int)resp.StatusCode}", false);
-            }
-
-            return (await resp.Content.ReadAsStringAsync(ct), null, false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            Log.Warn($"Grok billing network error: {ex.Message}");
-            return (null, string.Format(Strings.Error_NetworkFormat, ex.Message), false);
+            Log.Warn("Grok CLI stdio probe timed out");
+            return UsageSnapshot.FromError(string.Format(Strings.Cli_TimeoutFormat, "grok"));
+        }
+        finally
+        {
+            try { process.StandardInput.Close(); } catch { }
+            CliProcessHelper.TryKillProcessTree(process);
         }
     }
 
-    private static UsageSnapshot Parse(string? creditsBody, string? monthlyBody)
+    /// Parses a JSON-RPC response from `grok agent stdio` `_x.ai/billing`.
+    /// Exposed internally for Debug MCP parser probes.
+    internal static UsageSnapshot ParseBillingRpcResponse(string json)
     {
         try
         {
-            UsageMetric? weekly = null;
-            UsageMetric? monthly = null;
-
-            if (creditsBody is not null)
-                weekly = ParseCreditsWindow(creditsBody);
-
-            if (monthlyBody is not null)
-                monthly = ParseMonthlyWindow(monthlyBody);
-
-            if (weekly is null && monthly is null)
-                return UsageSnapshot.FromError(Strings.Grok_ResponseMissingConfig);
-
-            return new UsageSnapshot
-            {
-                // Slot 1 = SuperGrok weekly pool; Slot 2 = monthly included credits.
-                FiveHour = weekly,
-                Weekly = monthly,
-            };
+            using var doc = JsonDocument.Parse(json);
+            return ParseBillingRpcElement(doc.RootElement);
         }
         catch (JsonException ex)
         {
@@ -200,85 +135,147 @@ public sealed class GrokUsageProvider : IUsageProvider
         }
     }
 
-    private static UsageMetric? ParseCreditsWindow(string body)
+    private static UsageSnapshot ParseBillingRpcElement(JsonElement root)
     {
-        using var doc = JsonDocument.Parse(body);
-        if (!doc.RootElement.TryGetProperty("config", out JsonElement config)
-            || config.ValueKind != JsonValueKind.Object)
-            return null;
-
-        // Prefer the server's percentage when present; default to 0 so the tray
-        // still shows the weekly reset countdown for SuperGrok users.
-        double percent = 0;
-        if (TryReadNumber(config, "creditUsagePercent", out double p))
-            percent = p;
-        else if (TryReadWrappedNumber(config, "creditUsagePercent", out double wrapped))
-            percent = wrapped;
-
-        DateTimeOffset? reset = null;
-        if (config.TryGetProperty("currentPeriod", out JsonElement period)
-            && period.ValueKind == JsonValueKind.Object)
+        if (root.TryGetProperty("error", out JsonElement errObj) && errObj.ValueKind == JsonValueKind.Object)
         {
-            if (period.TryGetProperty("end", out JsonElement end)
-                && end.ValueKind == JsonValueKind.String
-                && DateTimeOffset.TryParse(end.GetString(), out DateTimeOffset endAt))
-                reset = endAt;
+            string message = errObj.TryGetProperty("message", out JsonElement msg) && msg.ValueKind == JsonValueKind.String
+                ? msg.GetString() ?? Strings.Error_FetchUsage
+                : Strings.Error_FetchUsage;
+            if (IsAuthText(message))
+                return UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth);
+            return UsageSnapshot.FromError(CliProcessHelper.TrimSnippet(message, 120));
         }
 
-        if (reset is null
-            && config.TryGetProperty("billingPeriodEnd", out JsonElement bpe)
-            && bpe.ValueKind == JsonValueKind.String
-            && DateTimeOffset.TryParse(bpe.GetString(), out DateTimeOffset end2))
-            reset = end2;
+        JsonElement payload = root.TryGetProperty("result", out JsonElement res) && res.ValueKind == JsonValueKind.Object
+            ? res
+            : root;
 
-        // No usable signal at all (no period and no percent field) — skip the slot.
-        bool hasPeriod = reset is not null
-            || (config.TryGetProperty("currentPeriod", out JsonElement cp)
-                && cp.ValueKind == JsonValueKind.Object);
-        bool hasPercentField = config.TryGetProperty("creditUsagePercent", out _);
+        if (!payload.TryGetProperty("config", out JsonElement config) || config.ValueKind != JsonValueKind.Object)
+            return UsageSnapshot.FromError(Strings.Grok_ResponseMissingConfig);
+
+        UsageMetric? primary = ParseCurrentPeriodWindow(config, out string primaryId, out string primaryLabel);
+        UsageMetric? monthly = ParseMonthlyCreditsWindow(config);
+
+        var windows = new List<UsageWindow>();
+        if (primary is not null)
+            windows.Add(new UsageWindow(primaryId, primaryLabel, primary, LongDate: true));
+        if (monthly is not null)
+            windows.Add(new UsageWindow("monthly", Strings.Window_Monthly, monthly, LongDate: true));
+
+        if (windows.Count == 0)
+            return UsageSnapshot.FromError(Strings.Grok_ResponseMissingConfig);
+
+        return new UsageSnapshot
+        {
+            FiveHour = primary ?? monthly,
+            Weekly = monthly,
+            Windows = windows,
+        };
+    }
+
+    private static UsageMetric? ParseCurrentPeriodWindow(
+        JsonElement config,
+        out string id,
+        out string label)
+    {
+        id = "weekly";
+        label = Strings.Window_Weekly;
+
+        double percent = 0;
+        bool hasPercentField = false;
+        if (TryReadNumber(config, "creditUsagePercent", out double p))
+        {
+            percent = p;
+            hasPercentField = true;
+        }
+        else if (TryReadWrappedNumber(config, "creditUsagePercent", out double wrapped))
+        {
+            percent = wrapped;
+            hasPercentField = true;
+        }
+
+        DateTimeOffset? reset = null;
+        int durationMins = WeeklyDurationMinutes;
+        bool hasPeriod = false;
+
+        if (config.TryGetProperty("currentPeriod", out JsonElement period) && period.ValueKind == JsonValueKind.Object)
+        {
+            hasPeriod = true;
+            if (period.TryGetProperty("type", out JsonElement typeEl) && typeEl.ValueKind == JsonValueKind.String)
+            {
+                string type = typeEl.GetString() ?? string.Empty;
+                if (type.Contains("MONTHLY", StringComparison.OrdinalIgnoreCase))
+                {
+                    id = "monthly_period";
+                    label = Strings.Window_Monthly;
+                    durationMins = MonthlyDurationMinutes;
+                }
+            }
+
+            DateTimeOffset? startAt = ReadIsoDate(period, "start");
+            DateTimeOffset? endAt = ReadIsoDate(period, "end");
+            if (endAt is { } e)
+            {
+                reset = e;
+                if (startAt is { } s && e > s)
+                    durationMins = Math.Max(1, (int)Math.Round((e - s).TotalMinutes));
+            }
+        }
+
+        if (reset is null)
+        {
+            DateTimeOffset? startAt = ReadIsoDate(config, "billingPeriodStart");
+            DateTimeOffset? endAt = ReadIsoDate(config, "billingPeriodEnd");
+            if (endAt is { } e)
+            {
+                reset = e;
+                if (startAt is { } s && e > s)
+                    durationMins = Math.Max(1, (int)Math.Round((e - s).TotalMinutes));
+            }
+        }
+
         if (!hasPeriod && !hasPercentField)
             return null;
 
-        return new UsageMetric(percent, reset);
+        return new UsageMetric(Math.Clamp(percent, 0, 100), reset, durationMins);
     }
 
-    private static UsageMetric? ParseMonthlyWindow(string body)
+    private static UsageMetric? ParseMonthlyCreditsWindow(JsonElement config)
     {
-        using var doc = JsonDocument.Parse(body);
-        if (!doc.RootElement.TryGetProperty("config", out JsonElement config)
-            || config.ValueKind != JsonValueKind.Object)
-            return null;
-
         if (!TryReadWrappedNumber(config, "monthlyLimit", out double limit) || limit <= 0)
             return null;
         if (!TryReadWrappedNumber(config, "used", out double used))
             used = 0;
 
-        double percent = used / limit * 100.0;
+        double percent = Math.Clamp(used / limit * 100.0, 0, 100);
+        DateTimeOffset? startAt = ReadIsoDate(config, "billingPeriodStart");
+        DateTimeOffset? endAt = ReadIsoDate(config, "billingPeriodEnd");
+        int durationMins = MonthlyDurationMinutes;
+        if (startAt is { } s && endAt is { } e && e > s)
+            durationMins = Math.Max(1, (int)Math.Round((e - s).TotalMinutes));
 
-        DateTimeOffset? reset = null;
-        if (config.TryGetProperty("billingPeriodEnd", out JsonElement bpe)
-            && bpe.ValueKind == JsonValueKind.String
-            && DateTimeOffset.TryParse(bpe.GetString(), out DateTimeOffset endAt))
-            reset = endAt;
+        return new UsageMetric(percent, endAt, durationMins);
+    }
 
-        return new UsageMetric(percent, reset);
+    private static DateTimeOffset? ReadIsoDate(JsonElement obj, string property)
+    {
+        if (obj.TryGetProperty(property, out JsonElement el)
+            && el.ValueKind == JsonValueKind.String
+            && DateTimeOffset.TryParse(el.GetString(), out DateTimeOffset dt))
+            return dt;
+        return null;
     }
 
     private static bool TryReadNumber(JsonElement obj, string name, out double value)
     {
         value = 0;
-        if (!obj.TryGetProperty(name, out JsonElement el))
+        if (!obj.TryGetProperty(name, out JsonElement el) || el.ValueKind != JsonValueKind.Number)
             return false;
-        if (el.ValueKind == JsonValueKind.Number)
-        {
-            value = el.GetDouble();
-            return true;
-        }
-        return false;
+        value = el.GetDouble();
+        return true;
     }
 
-    // Billing numbers arrive as {"val": N} wrappers from the CLI proxy.
     private static bool TryReadWrappedNumber(JsonElement obj, string name, out double value)
     {
         value = 0;
@@ -299,329 +296,85 @@ public sealed class GrokUsageProvider : IUsageProvider
         return false;
     }
 
-    private static GrokAuth? ReadAuth(out string? error)
+    private static async Task WriteLineAsync(StreamWriter stdin, string line, CancellationToken ct)
     {
-        error = null;
-        if (!File.Exists(AuthPath))
-        {
-            error = Strings.Grok_AuthNotFound;
-            return null;
-        }
+        await stdin.WriteLineAsync(line.AsMemory(), ct);
+        await stdin.FlushAsync(ct);
+    }
 
-        try
+    private static async Task<JsonDocument?> ReadJsonRpcResponseAsync(
+        StreamReader stdout,
+        int expectedId,
+        CancellationToken ct)
+    {
+        while (true)
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(AuthPath));
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                error = Strings.Grok_AuthMissingToken;
+            string? line = await stdout.ReadLineAsync(ct);
+            if (line is null)
                 return null;
-            }
+            if (string.IsNullOrWhiteSpace(line) || line[0] != '{')
+                continue;
 
-            // Prefer the entry with the latest expiry (most recently refreshed).
-            JsonElement best = default;
-            bool found = false;
-            DateTimeOffset bestExpiry = DateTimeOffset.MinValue;
-            string? bestScope = null;
-
-            foreach (JsonProperty entry in doc.RootElement.EnumerateObject())
-            {
-                if (entry.Value.ValueKind != JsonValueKind.Object)
-                    continue;
-                if (!entry.Value.TryGetProperty("key", out JsonElement keyEl)
-                    || keyEl.ValueKind != JsonValueKind.String
-                    || string.IsNullOrWhiteSpace(keyEl.GetString()))
-                    continue;
-
-                DateTimeOffset expiry = DateTimeOffset.MinValue;
-                if (entry.Value.TryGetProperty("expires_at", out JsonElement expEl)
-                    && expEl.ValueKind == JsonValueKind.String
-                    && DateTimeOffset.TryParse(expEl.GetString(), out DateTimeOffset parsed))
-                    expiry = parsed;
-
-                if (!found || expiry > bestExpiry)
-                {
-                    best = entry.Value;
-                    bestExpiry = expiry;
-                    bestScope = entry.Name;
-                    found = true;
-                }
-            }
-
-            if (!found)
-            {
-                error = Strings.Grok_AuthMissingToken;
-                return null;
-            }
-
-            string token = best.GetProperty("key").GetString()!;
-            string? userId = best.TryGetProperty("user_id", out JsonElement uid)
-                && uid.ValueKind == JsonValueKind.String
-                    ? uid.GetString()
-                    : null;
-            string? refresh = best.TryGetProperty("refresh_token", out JsonElement rt)
-                && rt.ValueKind == JsonValueKind.String
-                    ? rt.GetString()
-                    : null;
-            string? clientId = best.TryGetProperty("oidc_client_id", out JsonElement cid)
-                && cid.ValueKind == JsonValueKind.String
-                    ? cid.GetString()
-                    : null;
-            DateTimeOffset? expiresAt = bestExpiry > DateTimeOffset.MinValue ? bestExpiry : null;
-
-            // Fall back to client_id embedded in the scope key "issuer::client_id".
-            if (string.IsNullOrEmpty(clientId) && bestScope is not null)
-            {
-                int sep = bestScope.LastIndexOf("::", StringComparison.Ordinal);
-                if (sep >= 0 && sep + 2 < bestScope.Length)
-                    clientId = bestScope[(sep + 2)..];
-            }
-
-            return new GrokAuth(token, userId, refresh, clientId, expiresAt, bestScope);
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"Grok auth read failed: {ex.Message}");
-            error = string.Format(Strings.Grok_ReadAuthFailedFormat, ex.Message);
-            return null;
-        }
-    }
-
-    private static bool IsExpired(GrokAuth auth)
-    {
-        if (auth.ExpiresAt is null)
-            return false;
-        // Refresh a minute early so a slow poll doesn't race the expiry.
-        return DateTimeOffset.UtcNow >= auth.ExpiresAt.Value.AddMinutes(-1);
-    }
-
-    private async Task<bool> TryOidcRefreshAsync(GrokAuth auth, CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(auth.RefreshToken) || string.IsNullOrEmpty(auth.ClientId))
-        {
-            Log.Info("Grok OIDC refresh skipped: missing refresh_token or client_id");
-            return false;
-        }
-
-        try
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Post, TokenUrl)
-            {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["grant_type"] = "refresh_token",
-                    ["refresh_token"] = auth.RefreshToken!,
-                    ["client_id"] = auth.ClientId!,
-                }),
-            };
-
-            using HttpResponseMessage resp = await _http.SendAsync(req, ct);
-            string body = await resp.Content.ReadAsStringAsync(ct);
-            if (!resp.IsSuccessStatusCode)
-            {
-                Log.Warn($"Grok OIDC refresh HTTP {(int)resp.StatusCode}");
-                return false;
-            }
-
-            using var doc = JsonDocument.Parse(body);
-            if (!doc.RootElement.TryGetProperty("access_token", out JsonElement at)
-                || at.ValueKind != JsonValueKind.String
-                || string.IsNullOrWhiteSpace(at.GetString()))
-            {
-                Log.Warn("Grok OIDC refresh response missing access_token");
-                return false;
-            }
-
-            string accessToken = at.GetString()!;
-            string? newRefresh = doc.RootElement.TryGetProperty("refresh_token", out JsonElement nrt)
-                && nrt.ValueKind == JsonValueKind.String
-                    ? nrt.GetString()
-                    : null;
-            int expiresIn = doc.RootElement.TryGetProperty("expires_in", out JsonElement ei)
-                && ei.ValueKind == JsonValueKind.Number
-                    ? ei.GetInt32()
-                    : 3600;
-
-            if (!WriteRefreshedToken(auth.ScopeKey, accessToken, newRefresh, expiresIn))
-                return false;
-
-            Log.Info("Grok OIDC token refresh succeeded");
-            return true;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            Log.Warn($"Grok OIDC refresh failed: {ex.Message}");
-            return false;
-        }
-    }
-
-    private static bool WriteRefreshedToken(
-        string? scopeKey, string accessToken, string? newRefreshToken, int expiresInSeconds)
-    {
-        if (string.IsNullOrEmpty(scopeKey) || !File.Exists(AuthPath))
-            return false;
-
-        try
-        {
-            string json = File.ReadAllText(AuthPath);
-            using var doc = JsonDocument.Parse(json);
-            using var stream = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
-            {
-                writer.WriteStartObject();
-                foreach (JsonProperty entry in doc.RootElement.EnumerateObject())
-                {
-                    if (entry.Name != scopeKey)
-                    {
-                        entry.WriteTo(writer);
-                        continue;
-                    }
-
-                    writer.WritePropertyName(entry.Name);
-                    writer.WriteStartObject();
-                    bool wroteKey = false;
-                    bool wroteExp = false;
-                    bool wroteRefresh = false;
-                    foreach (JsonProperty field in entry.Value.EnumerateObject())
-                    {
-                        if (field.Name == "key")
-                        {
-                            writer.WriteString("key", accessToken);
-                            wroteKey = true;
-                        }
-                        else if (field.Name == "expires_at")
-                        {
-                            writer.WriteString(
-                                "expires_at",
-                                DateTimeOffset.UtcNow.AddSeconds(expiresInSeconds)
-                                    .ToString("o"));
-                            wroteExp = true;
-                        }
-                        else if (field.Name == "refresh_token" && !string.IsNullOrEmpty(newRefreshToken))
-                        {
-                            writer.WriteString("refresh_token", newRefreshToken);
-                            wroteRefresh = true;
-                        }
-                        else
-                        {
-                            field.WriteTo(writer);
-                        }
-                    }
-
-                    if (!wroteKey)
-                        writer.WriteString("key", accessToken);
-                    if (!wroteExp)
-                        writer.WriteString(
-                            "expires_at",
-                            DateTimeOffset.UtcNow.AddSeconds(expiresInSeconds).ToString("o"));
-                    if (!wroteRefresh && !string.IsNullOrEmpty(newRefreshToken))
-                        writer.WriteString("refresh_token", newRefreshToken);
-                    writer.WriteEndObject();
-                }
-                writer.WriteEndObject();
-            }
-
-            File.WriteAllBytes(AuthPath, stream.ToArray());
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Grok auth.json write after refresh failed: {ex.Message}");
-            return false;
-        }
-    }
-
-    private static void RefreshViaCli()
-    {
-        string grokPath = ResolveGrokPath();
-        Log.Info($"Attempting Grok token refresh via {Path.GetFileName(grokPath)} models");
-
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = grokPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            psi.ArgumentList.Add("models");
-
-            using Process? proc = Process.Start(psi);
-            if (proc is null)
-            {
-                Log.Warn("Grok CLI refresh failed: Process.Start returned null");
-                return;
-            }
-
-            proc.StandardInput.Close();
-            if (!proc.WaitForExit(CliRefreshTimeoutSeconds * 1000))
-            {
-                try { proc.Kill(entireProcessTree: true); } catch { }
-                Log.Warn($"Grok CLI refresh timed out after {CliRefreshTimeoutSeconds}s");
-                return;
-            }
-
-            if (proc.ExitCode == 0)
-                Log.Info("Grok CLI refresh succeeded");
-            else
-                Log.Warn($"Grok CLI refresh failed: exit {proc.ExitCode}");
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Grok CLI refresh failed: {ex.Message}");
-        }
-    }
-
-    private static string ResolveGrokPath()
-    {
-        string home = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".grok", "bin", "grok.exe");
-        if (File.Exists(home))
-            return home;
-
-        foreach (string name in new[] { "grok.exe", "grok.cmd", "grok" })
-        {
             try
             {
-                var psi = new ProcessStartInfo("where.exe")
+                JsonDocument doc = JsonDocument.Parse(line);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("id", out JsonElement idEl)
+                    && idEl.ValueKind == JsonValueKind.Number
+                    && idEl.TryGetInt32(out int id)
+                    && id == expectedId)
                 {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                };
-                psi.ArgumentList.Add(name);
-                using Process? p = Process.Start(psi);
-                if (p is null) continue;
-                string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(5000);
-                string? first = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                    .FirstOrDefault();
-                if (!string.IsNullOrWhiteSpace(first))
-                    return first.Trim();
+                    return doc;
+                }
+                doc.Dispose();
             }
-            catch { }
+            catch (JsonException)
+            {
+                // Ignore non-JSON diagnostic lines.
+            }
         }
-
-        return "grok.exe";
     }
 
-    private sealed record GrokAuth(
-        string AccessToken,
-        string? UserId,
-        string? RefreshToken,
-        string? ClientId,
-        DateTimeOffset? ExpiresAt,
-        string? ScopeKey);
-
-    private readonly record struct FetchResult(UsageSnapshot? Snapshot, bool AuthFailed, string? Error)
+    private static async Task<string> SafeReadStderrAsync(Task<string> stderrTask)
     {
-        public static FetchResult Ok(UsageSnapshot snap) => new(snap, false, null);
-        public static FetchResult Auth() => new(null, true, null);
-        public static FetchResult Failed(string error) => new(null, false, error);
+        try
+        {
+            Task completed = await Task.WhenAny(stderrTask, Task.Delay(500));
+            return completed == stderrTask ? await stderrTask : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static UsageSnapshot BuildExitError(Process process, string stderr)
+    {
+        string snippet = CliProcessHelper.TrimSnippet(stderr);
+        if (IsAuthText(snippet))
+            return UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth);
+        if (!string.IsNullOrEmpty(snippet))
+            return UsageSnapshot.FromError(snippet);
+        int code = process.HasExited ? process.ExitCode : -1;
+        return UsageSnapshot.FromError(string.Format(Strings.Cli_FailedFormat, "grok", code));
+    }
+
+    private static bool IsAuthText(string text) =>
+        text.Contains("login", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("auth", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("401", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("sign in", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ResolveGrokPath()
+    {
+        string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return CliProcessHelper.ResolveExecutable(
+            new[]
+            {
+                Path.Combine(user, ".grok", "bin", "grok.exe"),
+                Path.Combine(user, ".grok", "bin", "agent.exe"),
+            },
+            new[] { "grok.exe", "grok.cmd", "grok" });
     }
 }

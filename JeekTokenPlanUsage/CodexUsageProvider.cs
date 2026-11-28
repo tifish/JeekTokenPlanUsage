@@ -1,225 +1,116 @@
 using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using JeekTokenPlanUsage.Resources;
 
 namespace JeekTokenPlanUsage;
 
-/// Reads Codex usage from the ChatGPT backend usage endpoint.
-/// The endpoint sits behind Cloudflare bot protection that rejects .NET's
-/// HttpClient (TLS fingerprint), but accepts the system curl.exe, so we shell
-/// out to curl. The OAuth token is fed via curl's stdin config to keep it off
-/// the process command line.
+/// Reads Codex usage via the official Codex CLI app-server JSON-RPC stdio
+/// protocol (`codex app-server --stdio` -> `initialize` -> `initialized` ->
+/// `account/rateLimits/read`), matching T3 Code's approach with zero direct
+/// HTTP/curl calls or manual auth.json token handling.
 public sealed class CodexUsageProvider : IUsageProvider
 {
-    private const string UsageUrl = "https://chatgpt.com/backend-api/wham/usage";
-    private const string StatusMarker = "HTTPSTATUS:";
-    private const int CliRefreshTimeoutSeconds = 30;
+    private const int SessionDurationMinutes = 5 * 60;
+    private const int WeeklyDurationMinutes = 7 * 24 * 60;
+    private const int MonthlyDurationMinutes = 30 * 24 * 60;
+    private const int ProbeTimeoutSeconds = 25;
 
-    public static bool HasLocalCredentials() => File.Exists(AuthPath());
+    private static readonly Uri ProxyProbeUri = new("https://chatgpt.com/");
+
+    public static bool HasLocalCredentials() =>
+        ResolveCodexPath() is not null && File.Exists(AuthPath());
 
     public static string CredentialWatchSignature() => AuthWatchSignature(AuthPath());
-
-    private static readonly string CurlPath = ResolveCurl();
-
-    /// Cleared for the rest of the process if the local curl rejects the option.
-    private static bool SslRevokeBestEffort = true;
 
     public string Name => "Codex";
 
     public async Task<UsageSnapshot> GetUsageAsync(CancellationToken ct)
     {
-        if (CurlPath is "")
-            return UsageSnapshot.FromError(Strings.Codex_CurlNotFound);
-
-        CodexAuth? auth = ReadAuth(out string? credError);
-        if (auth is null)
-            return UsageSnapshot.FromError(credError ?? Strings.Codex_ReadCredFailed);
-
-        FetchResult result = await FetchUsageAsync(auth, ct);
-        if (result.AuthFailed)
+        string? codexPath = ResolveCodexPath();
+        if (codexPath is null)
         {
-            Log.Warn("Codex usage auth failed; attempting CLI refresh");
-            RefreshCodexToken();
-
-            CodexAuth? refreshed = ReadAuth(out _);
-            if (refreshed is null || string.Equals(refreshed.AccessToken, auth.AccessToken, StringComparison.Ordinal))
-            {
-                Log.Warn("Codex auth retry skipped: refreshed credential unavailable or unchanged");
-                return UsageSnapshot.FromError(Strings.Codex_TokenInvalid, UsageErrorKind.Auth);
-            }
-
-            result = await FetchUsageAsync(refreshed, ct);
+            Log.Warn("Codex CLI not found");
+            return UsageSnapshot.FromError(Strings.Codex_CliNotFound);
         }
 
-        if (result.AuthFailed)
-            return UsageSnapshot.FromError(Strings.Codex_TokenInvalid, UsageErrorKind.Auth);
-        if (result.Snapshot is not null)
-            return result.Snapshot;
-        return UsageSnapshot.FromError(result.Error ?? Strings.Error_FetchUsage);
-    }
+        Log.Info($"Codex usage probe via CLI app-server: {Path.GetFileName(codexPath)}");
+        ProcessStartInfo psi = CliProcessHelper.CreateStartInfo(
+            codexPath,
+            new[] { "app-server", "--stdio" },
+            ProxyProbeUri);
 
-    private static async Task<FetchResult> FetchUsageAsync(CodexAuth auth, CancellationToken ct)
-    {
-        string config = BuildCurlConfig(auth.AccessToken, auth.AccountId);
-        (string stdout, string stderr, int exitCode) = await RunCurlAsync(config, ct);
-        // Ancient curl builds (pre 7.70) do not know ssl-revoke-best-effort and
-        // abort on the unknown config option; drop it and retry once.
-        if (exitCode != 0 && SslRevokeBestEffort && IsUnknownOption(stderr, "ssl-revoke-best-effort"))
-        {
-            Log.Warn("Codex curl lacks ssl-revoke-best-effort; retrying without it");
-            SslRevokeBestEffort = false;
-            config = BuildCurlConfig(auth.AccessToken, auth.AccountId);
-            (stdout, stderr, exitCode) = await RunCurlAsync(config, ct);
-        }
-        if (exitCode != 0)
-        {
-            Log.Warn($"Codex curl failed: exit {exitCode}; {Trim(stderr)}");
-            return FetchResult.Failed(string.Format(Strings.Codex_CurlFailedFormat, exitCode, Trim(stderr)));
-        }
-
-        (string body, int status) = SplitStatus(stdout);
-        if (status is 401 or 403)
-        {
-            Log.Warn($"Codex usage auth error HTTP {status}");
-            return FetchResult.Auth();
-        }
-        if (status == 429)
-        {
-            Log.Warn("Codex usage HTTP 429");
-            return FetchResult.Failed(Strings.Error_RateLimit429);
-        }
-        if (status is < 200 or >= 300)
-        {
-            Log.Warn($"Codex usage HTTP {status}");
-            return FetchResult.Failed($"HTTP {status}");
-        }
-
-        return FetchResult.Ok(Parse(body));
-    }
-
-    private static string BuildCurlConfig(string token, string? account)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine($"url = \"{UsageUrl}\"");
-        sb.AppendLine($"header = \"Authorization: Bearer {token}\"");
-        if (!string.IsNullOrEmpty(account))
-            sb.AppendLine($"header = \"ChatGPT-Account-Id: {account}\"");
-        sb.AppendLine("user-agent = \"codex-cli\"");
-        // Route curl through the same proxy the HttpClient paths use. curl does
-        // not read the Windows system proxy on its own, so we pass the resolved
-        // URI explicitly; null means a direct connection, and noproxy="*" also
-        // neutralizes any inherited http_proxy/https_proxy environment vars.
-        Uri? proxy = AppProxy.ResolveProxy(new Uri(UsageUrl));
-        if (proxy is not null)
-            sb.AppendLine($"proxy = \"{proxy.AbsoluteUri}\"");
-        else
-            sb.AppendLine("noproxy = \"*\"");
-        // Schannel treats an unreachable CRL/OCSP responder as a fatal
-        // CRYPT_E_REVOCATION_OFFLINE error (curl exit 35). Keep checking
-        // revocation, but do not fail the request when the check cannot be
-        // completed, which is common behind restricted networks and proxies.
-        if (SslRevokeBestEffort)
-            sb.AppendLine("ssl-revoke-best-effort");
-        sb.AppendLine("max-time = 20");
-        sb.AppendLine("silent");
-        sb.AppendLine("show-error");
-        sb.AppendLine($"write-out = \"\\n{StatusMarker}%{{http_code}}\"");
-        return sb.ToString();
-    }
-
-    private static async Task<(string stdout, string stderr, int exitCode)> RunCurlAsync(string config, CancellationToken ct)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = CurlPath,
-            Arguments = "--config -",
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-
-        using var proc = new Process { StartInfo = psi };
+        using var process = new Process { StartInfo = psi };
         try
         {
-            proc.Start();
+            if (!process.Start())
+                return UsageSnapshot.FromError(Strings.Error_FetchUsage);
         }
         catch (Exception ex)
         {
-            return ("", ex.Message, -1);
+            Log.Warn($"Codex CLI start failed: {ex.Message}");
+            return UsageSnapshot.FromError(string.Format(Strings.Cli_StartFailedFormat, "codex", ex.Message));
         }
 
-        await proc.StandardInput.WriteAsync(config);
-        proc.StandardInput.Close();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(ProbeTimeoutSeconds));
 
-        Task<string> outTask = proc.StandardOutput.ReadToEndAsync(ct);
-        Task<string> errTask = proc.StandardError.ReadToEndAsync(ct);
         try
         {
-            await proc.WaitForExitAsync(ct);
+            await WriteLineAsync(
+                process.StandardInput,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"JeekTokenPlanUsage\",\"version\":\"1.0\"},\"capabilities\":{}}}",
+                timeoutCts.Token);
+
+            JsonDocument? initResp = await ReadJsonRpcResponseAsync(process.StandardOutput, 1, timeoutCts.Token);
+            if (initResp is null)
+                return BuildExitError(process, await SafeReadStderrAsync(stderrTask));
+            initResp.Dispose();
+
+            await WriteLineAsync(
+                process.StandardInput,
+                "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+                timeoutCts.Token);
+
+            await WriteLineAsync(
+                process.StandardInput,
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}",
+                timeoutCts.Token);
+
+            JsonDocument? limitsResp = await ReadJsonRpcResponseAsync(process.StandardOutput, 2, timeoutCts.Token);
+            if (limitsResp is null)
+                return BuildExitError(process, await SafeReadStderrAsync(stderrTask));
+
+            using (limitsResp)
+            {
+                UsageSnapshot snap = ParseRateLimitsRpcElement(limitsResp.RootElement);
+                if (snap.Error is null)
+                    Log.Info($"Codex CLI usage refreshed: windows={snap.Windows?.Count ?? 0}");
+                else
+                    Log.Warn($"Codex CLI usage error: {snap.Error}");
+                return snap;
+            }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            try { proc.Kill(true); } catch { /* ignore */ }
-            throw;
+            Log.Warn("Codex CLI app-server probe timed out");
+            return UsageSnapshot.FromError(string.Format(Strings.Cli_TimeoutFormat, "codex"));
         }
-
-        return (await outTask, await errTask, proc.ExitCode);
+        finally
+        {
+            try { process.StandardInput.Close(); } catch { }
+            CliProcessHelper.TryKillProcessTree(process);
+        }
     }
 
-    private static (string body, int status) SplitStatus(string stdout)
-    {
-        int idx = stdout.LastIndexOf(StatusMarker, StringComparison.Ordinal);
-        if (idx < 0)
-            return (stdout, 0);
-
-        string body = stdout[..idx];
-        string statusText = stdout[(idx + StatusMarker.Length)..].Trim();
-        return int.TryParse(statusText, out int status) ? (body, status) : (body, 0);
-    }
-
-    private static UsageSnapshot Parse(string body)
+    /// Parses a JSON-RPC response to `account/rateLimits/read` into a UsageSnapshot.
+    /// Exposed internally for Debug MCP parser probes.
+    internal static UsageSnapshot ParseRateLimitsRpcResponse(string json)
     {
         try
         {
-            using var doc = JsonDocument.Parse(body);
-            if (!doc.RootElement.TryGetProperty("rate_limit", out JsonElement rl) || rl.ValueKind != JsonValueKind.Object)
-                return UsageSnapshot.FromError(Strings.Codex_ResponseMissingRateLimit);
-
-            ParsedWindow? primary = ParseWindow(rl, "primary_window");
-            ParsedWindow? secondary = ParseWindow(rl, "secondary_window");
-            UsageMetric? fiveHour = null;
-            UsageMetric? weekly = null;
-
-            // primary_window used to always be the short window and
-            // secondary_window the weekly window. The backend now puts a
-            // plan's only weekly limit in primary_window, so use the explicit
-            // duration when present and retain the old positional mapping as
-            // a compatibility fallback for older responses.
-            bool primaryClassified = AssignByDuration(primary, ref fiveHour, ref weekly);
-            bool secondaryClassified = AssignByDuration(secondary, ref fiveHour, ref weekly);
-            if (!primaryClassified && primary is not null)
-            {
-                if (fiveHour is null)
-                    fiveHour = primary.Metric;
-                else
-                    weekly ??= primary.Metric;
-            }
-            if (!secondaryClassified && secondary is not null)
-            {
-                if (weekly is null)
-                    weekly = secondary.Metric;
-                else
-                    fiveHour ??= secondary.Metric;
-            }
-
-            return new UsageSnapshot
-            {
-                FiveHour = fiveHour,
-                Weekly = weekly,
-            };
+            using var doc = JsonDocument.Parse(json);
+            return ParseRateLimitsRpcElement(doc.RootElement);
         }
         catch (JsonException ex)
         {
@@ -227,239 +118,198 @@ public sealed class CodexUsageProvider : IUsageProvider
         }
     }
 
-    private static ParsedWindow? ParseWindow(JsonElement rateLimit, string property)
+    private static UsageSnapshot ParseRateLimitsRpcElement(JsonElement root)
     {
-        if (!rateLimit.TryGetProperty(property, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
-            return null;
+        if (root.TryGetProperty("error", out JsonElement errObj) && errObj.ValueKind == JsonValueKind.Object)
+        {
+            string message = errObj.TryGetProperty("message", out JsonElement msg) && msg.ValueKind == JsonValueKind.String
+                ? msg.GetString() ?? Strings.Error_FetchUsage
+                : Strings.Error_FetchUsage;
+            if (IsAuthText(message))
+                return UsageSnapshot.FromError(Strings.Codex_TokenInvalid, UsageErrorKind.Auth);
+            return UsageSnapshot.FromError(CliProcessHelper.TrimSnippet(message, 120));
+        }
 
-        double used = el.TryGetProperty("used_percent", out JsonElement u) && u.ValueKind == JsonValueKind.Number
-            ? u.GetDouble()
-            : 0;
+        if (!root.TryGetProperty("result", out JsonElement result) || result.ValueKind != JsonValueKind.Object)
+            return UsageSnapshot.FromError(Strings.Codex_ResponseMissingRateLimit);
 
-        DateTimeOffset? reset = null;
-        if (el.TryGetProperty("reset_at", out JsonElement r) && r.ValueKind == JsonValueKind.Number)
-            reset = DateTimeOffset.FromUnixTimeSeconds(r.GetInt64());
-        else if (el.TryGetProperty("reset_after_seconds", out JsonElement ra) && ra.ValueKind == JsonValueKind.Number)
-            reset = DateTimeOffset.UtcNow.AddSeconds(ra.GetInt64());
+        JsonElement snapshot = default;
+        bool hasSnapshot = false;
+        if (result.TryGetProperty("rateLimitsByLimitId", out JsonElement byId)
+            && byId.ValueKind == JsonValueKind.Object
+            && byId.TryGetProperty("codex", out JsonElement codexBucket)
+            && codexBucket.ValueKind == JsonValueKind.Object)
+        {
+            snapshot = codexBucket;
+            hasSnapshot = true;
+        }
+        else if (result.TryGetProperty("rateLimits", out JsonElement rl) && rl.ValueKind == JsonValueKind.Object)
+        {
+            snapshot = rl;
+            hasSnapshot = true;
+        }
 
-        long? windowSeconds = el.TryGetProperty("limit_window_seconds", out JsonElement ws)
-            && ws.ValueKind == JsonValueKind.Number
-            ? ws.GetInt64()
+        if (!hasSnapshot)
+            return UsageSnapshot.FromError(Strings.Codex_ResponseMissingRateLimit);
+
+        string? planType = snapshot.TryGetProperty("planType", out JsonElement pt) && pt.ValueKind == JsonValueKind.String
+            ? pt.GetString()
             : null;
+        bool isMonthlyPlan = string.Equals(planType, "free", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(planType, "go", StringComparison.OrdinalIgnoreCase);
 
-        return new ParsedWindow(new UsageMetric(used, reset), windowSeconds);
-    }
+        var windows = new List<UsageWindow>();
+        UsageMetric? fiveHour = null;
+        UsageMetric? weekly = null;
 
-    private static bool AssignByDuration(
-        ParsedWindow? window,
-        ref UsageMetric? fiveHour,
-        ref UsageMetric? weekly)
-    {
-        if (window?.LimitWindowSeconds is not > 0)
-            return false;
+        AddWindow("primary", isMonthlyPlan ? MonthlyDurationMinutes : SessionDurationMinutes);
+        AddWindow("secondary", WeeklyDurationMinutes);
 
-        if (window.LimitWindowSeconds <= (long)TimeSpan.FromDays(1).TotalSeconds)
-            fiveHour ??= window.Metric;
-        else
-            weekly ??= window.Metric;
-
-        return true;
-    }
-
-    private static CodexAuth? ReadAuth(out string? error)
-    {
-        error = null;
-        string authPath = AuthPath();
-        if (!File.Exists(authPath))
+        if (snapshot.TryGetProperty("individualLimit", out JsonElement individual)
+            && individual.ValueKind == JsonValueKind.Object
+            && individual.TryGetProperty("remainingPercent", out JsonElement remEl)
+            && remEl.ValueKind == JsonValueKind.Number)
         {
-            error = Strings.Codex_AuthNotFound;
+            double used = Math.Clamp(100.0 - remEl.GetDouble(), 0, 100);
+            DateTimeOffset? reset = ReadUnixReset(individual, "resetsAt");
+            var metric = new UsageMetric(used, reset, MonthlyDurationMinutes);
+            windows.Add(new UsageWindow("individual", Strings.Window_MonthlyCreditLimit, metric, LongDate: true));
+            weekly ??= metric;
+        }
+
+        if (windows.Count == 0)
+            return UsageSnapshot.FromError(Strings.Codex_ResponseMissingRateLimit);
+
+        return new UsageSnapshot
+        {
+            FiveHour = fiveHour,
+            Weekly = weekly,
+            Windows = windows,
+        };
+
+        void AddWindow(string property, int fallbackDurationMins)
+        {
+            if (!snapshot.TryGetProperty(property, out JsonElement el) || el.ValueKind != JsonValueKind.Object)
+                return;
+            if (!el.TryGetProperty("usedPercent", out JsonElement u) || u.ValueKind != JsonValueKind.Number)
+                return;
+
+            double used = Math.Clamp(u.GetDouble(), 0, 100);
+            int durationMins = el.TryGetProperty("windowDurationMins", out JsonElement dm)
+                && dm.ValueKind == JsonValueKind.Number
+                && dm.TryGetInt32(out int parsedMins)
+                && parsedMins > 0
+                    ? parsedMins
+                    : fallbackDurationMins;
+            DateTimeOffset? resetsAt = ReadUnixReset(el, "resetsAt");
+
+            bool longDate = durationMins > 24 * 60;
+            string label = durationMins >= MonthlyDurationMinutes
+                ? Strings.Window_Monthly
+                : durationMins >= WeeklyDurationMinutes
+                    ? Strings.Window_Weekly
+                    : Strings.Window_Session;
+
+            var metric = new UsageMetric(used, resetsAt, durationMins);
+            windows.Add(new UsageWindow(property, label, metric, longDate));
+
+            if (durationMins <= 24 * 60)
+                fiveHour ??= metric;
+            else
+                weekly ??= metric;
+        }
+    }
+
+    private static DateTimeOffset? ReadUnixReset(JsonElement obj, string property)
+    {
+        if (!obj.TryGetProperty(property, out JsonElement el) || el.ValueKind != JsonValueKind.Number)
             return null;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(File.ReadAllText(authPath));
-            if (!doc.RootElement.TryGetProperty("tokens", out JsonElement tokens) ||
-                !tokens.TryGetProperty("access_token", out JsonElement at) ||
-                at.ValueKind != JsonValueKind.String)
-            {
-                error = Strings.Codex_AuthMissingToken;
-                return null;
-            }
-
-            string? token = at.GetString();
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                error = Strings.Codex_AuthMissingToken;
-                return null;
-            }
-
-            string? account = tokens.TryGetProperty("account_id", out JsonElement acc) && acc.ValueKind == JsonValueKind.String
-                ? acc.GetString()
-                : null;
-
-            return new CodexAuth(token, account);
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"Codex auth read failed: {ex.Message}");
-            error = string.Format(Strings.Codex_ReadAuthFailedFormat, ex.Message);
+        if (!el.TryGetInt64(out long sec) || sec <= 0)
             return null;
-        }
+        return DateTimeOffset.FromUnixTimeSeconds(sec);
     }
 
-    private static void RefreshCodexToken()
+    private static async Task WriteLineAsync(StreamWriter stdin, string line, CancellationToken ct)
     {
-        string codexPath = ResolveCodexPath();
-        string lower = codexPath.ToLowerInvariant();
-        string fileName;
-        string[] args;
-
-        if (lower.EndsWith(".cmd"))
-        {
-            fileName = "cmd.exe";
-            args = new[] { "/c", $"\"{codexPath}\" exec ." };
-        }
-        else if (lower.EndsWith(".ps1"))
-        {
-            fileName = "powershell.exe";
-            args = new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", codexPath, "exec", "." };
-        }
-        else
-        {
-            fileName = codexPath;
-            args = new[] { "exec", "." };
-        }
-
-        Log.Info($"Attempting Codex token refresh via {Path.GetFileName(codexPath)}");
-        ProcessResult result = RunProcess(
-            fileName,
-            args,
-            TimeSpan.FromSeconds(CliRefreshTimeoutSeconds),
-            purpose: "Codex token refresh",
-            captureOutput: false,
-            logSuccess: true);
-        if (!result.Succeeded)
-            Log.Warn($"Codex token refresh failed: {ProcessSummary(result)}");
+        await stdin.WriteLineAsync(line.AsMemory(), ct);
+        await stdin.FlushAsync(ct);
     }
 
-    private static string ResolveCodexPath()
+    private static async Task<JsonDocument?> ReadJsonRpcResponseAsync(
+        StreamReader stdout,
+        int expectedId,
+        CancellationToken ct)
     {
-        foreach (string name in new[] { "codex.cmd", "codex.ps1", "codex.exe", "codex" })
+        while (true)
         {
-            ProcessResult found = RunProcess(
-                "where.exe",
-                new[] { name },
-                TimeSpan.FromSeconds(5),
-                purpose: $"resolve {name}",
-                captureOutput: true,
-                logFailure: false);
-            if (found.Succeeded)
+            string? line = await stdout.ReadLineAsync(ct);
+            if (line is null)
+                return null;
+            if (string.IsNullOrWhiteSpace(line) || line[0] != '{')
+                continue;
+
+            try
             {
-                string? first = found.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                    .FirstOrDefault();
-                if (!string.IsNullOrWhiteSpace(first))
+                JsonDocument doc = JsonDocument.Parse(line);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("id", out JsonElement idEl)
+                    && idEl.ValueKind == JsonValueKind.Number
+                    && idEl.TryGetInt32(out int id)
+                    && id == expectedId)
                 {
-                    Log.Info($"Resolved Codex CLI path: {Path.GetFileName(first.Trim())}");
-                    return first.Trim();
+                    return doc;
                 }
+                doc.Dispose();
+            }
+            catch (JsonException)
+            {
+                // Ignore non-JSON lines emitted by CLI warnings.
             }
         }
-
-        Log.Warn("Codex CLI path not found with where.exe; falling back to codex.cmd");
-        return "codex.cmd";
     }
 
-    private static ProcessResult RunProcess(
-        string fileName,
-        IReadOnlyList<string> arguments,
-        TimeSpan timeout,
-        string purpose,
-        bool captureOutput,
-        bool logFailure = true,
-        bool logSuccess = false)
+    private static async Task<string> SafeReadStderrAsync(Task<string> stderrTask)
     {
         try
         {
-            var startInfo = new ProcessStartInfo(fileName)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-
-            foreach (string argument in arguments)
-                startInfo.ArgumentList.Add(argument);
-
-            using Process? process = Process.Start(startInfo);
-            if (process is null)
-            {
-                var result = new ProcessResult(false, Error: "Process.Start returned null");
-                if (logFailure)
-                    Log.Warn($"{purpose} failed: {ProcessSummary(result)}");
-                return result;
-            }
-
-            process.StandardInput.Close();
-            Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
-            Task<string> errorTask = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit((int)timeout.TotalMilliseconds))
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                var result = new ProcessResult(false, TimedOut: true);
-                if (logFailure)
-                    Log.Warn($"{purpose} timed out after {timeout.TotalSeconds:0.#} seconds");
-                return result;
-            }
-
-            string rawOutput = outputTask.GetAwaiter().GetResult();
-            _ = errorTask.GetAwaiter().GetResult();
-            var completed = new ProcessResult(process.ExitCode == 0, captureOutput ? rawOutput : string.Empty, process.ExitCode);
-            if (completed.Succeeded)
-            {
-                if (logSuccess)
-                    Log.Info($"{purpose} succeeded");
-            }
-            else if (logFailure)
-            {
-                Log.Warn($"{purpose} failed: {ProcessSummary(completed)}");
-            }
-
-            return completed;
+            Task completed = await Task.WhenAny(stderrTask, Task.Delay(500));
+            return completed == stderrTask ? await stderrTask : string.Empty;
         }
-        catch (Exception ex)
+        catch
         {
-            var result = new ProcessResult(false, Error: ex.Message);
-            if (logFailure)
-                Log.Warn($"{purpose} failed: {ProcessSummary(result)}");
-            return result;
+            return string.Empty;
         }
     }
 
-    private static string ProcessSummary(ProcessResult result)
+    private static UsageSnapshot BuildExitError(Process process, string stderr)
     {
-        if (result.TimedOut)
-            return "timeout";
-        if (result.ExitCode is int exitCode)
-            return $"exit {exitCode}";
-        return result.Error ?? "unknown";
+        string snippet = CliProcessHelper.TrimSnippet(stderr);
+        if (IsAuthText(snippet))
+            return UsageSnapshot.FromError(Strings.Codex_TokenInvalid, UsageErrorKind.Auth);
+        if (!string.IsNullOrEmpty(snippet))
+            return UsageSnapshot.FromError(snippet);
+        int code = process.HasExited ? process.ExitCode : -1;
+        return UsageSnapshot.FromError(string.Format(Strings.Cli_FailedFormat, "codex", code));
     }
 
-    private static string ResolveCurl()
+    private static bool IsAuthText(string text) =>
+        text.Contains("authentication", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("sign in", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("login", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ResolveCodexPath()
     {
-        string sys = Path.Combine(Environment.SystemDirectory, "curl.exe");
-        return File.Exists(sys) ? sys : "curl.exe";
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        return CliProcessHelper.ResolveExecutable(
+            new[]
+            {
+                Path.Combine(localAppData, "Programs", "OpenAI", "Codex", "bin", "codex.exe"),
+                Path.Combine(appData, "npm", "codex.cmd"),
+            },
+            new[] { "codex.exe", "codex.cmd", "codex.ps1", "codex" });
     }
-
-    private static bool IsUnknownOption(string stderr, string option) =>
-        stderr.Contains(option, StringComparison.OrdinalIgnoreCase)
-        && (stderr.Contains("unknown", StringComparison.OrdinalIgnoreCase)
-            || stderr.Contains("not recognized", StringComparison.OrdinalIgnoreCase));
-
-    private static string Trim(string s) => s.Length <= 80 ? s.Trim() : s[..80].Trim();
 
     private static string AuthPath()
     {
@@ -485,20 +335,4 @@ public sealed class CodexUsageProvider : IUsageProvider
             return $"codex:{path}|unavailable";
         }
     }
-
-    private sealed record CodexAuth(string AccessToken, string? AccountId);
-    private sealed record ParsedWindow(UsageMetric Metric, long? LimitWindowSeconds);
-    private readonly record struct FetchResult(UsageSnapshot? Snapshot, bool AuthFailed, string? Error)
-    {
-        public static FetchResult Ok(UsageSnapshot snap) => new(snap, false, null);
-        public static FetchResult Auth() => new(null, true, null);
-        public static FetchResult Failed(string error) => new(null, false, error);
-    }
-
-    private readonly record struct ProcessResult(
-        bool Succeeded,
-        string Output = "",
-        int? ExitCode = null,
-        bool TimedOut = false,
-        string? Error = null);
 }
