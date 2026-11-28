@@ -211,15 +211,16 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             fallbackNotify
         );
         // Antigravity exposes 4 distinct quota buckets across two model groups:
-        // Gemini (lavender / deep indigo) and Claude & GPT (bright / deep teal).
+        // Gemini (bright / deep emerald green) and Claude & GPT (bright / deep rose),
+        // keeping Antigravity clearly distinct from Grok's purple as well as Claude/Codex/Cursor.
         _antigravityIcons = new ProviderIcons(
             "Antigravity",
             new[]
             {
-                new IconSlotSpec(ProviderIconIds.AntigravityGemini5h, new WindowSpec(Color.FromArgb(140, 123, 209), "Gemini 5h", LongDate: false), AntigravityGemini5hGuid, static s => FindWindowMetric(s, "gemini_5h")),
-                new IconSlotSpec(ProviderIconIds.AntigravityGemini7d, new WindowSpec(Color.FromArgb(95, 82, 165), "Gemini " + Strings.Tray_WeeklyLabel, LongDate: true), AntigravityGeminiWeeklyGuid, static s => FindWindowMetric(s, "gemini_weekly")),
-                new IconSlotSpec(ProviderIconIds.AntigravityClaudeGpt5h, new WindowSpec(Color.FromArgb(64, 196, 170), "Claude/GPT 5h", LongDate: false), AntigravityThirdParty5hGuid, static s => FindWindowMetric(s, "claude_and_gpt_5h")),
-                new IconSlotSpec(ProviderIconIds.AntigravityClaudeGpt7d, new WindowSpec(Color.FromArgb(36, 142, 122), "Claude/GPT " + Strings.Tray_WeeklyLabel, LongDate: true), AntigravityThirdPartyWeeklyGuid, static s => FindWindowMetric(s, "claude_and_gpt_weekly")),
+                new IconSlotSpec(ProviderIconIds.AntigravityGemini5h, new WindowSpec(Color.FromArgb(46, 204, 118), "Gemini 5h", LongDate: false), AntigravityGemini5hGuid, static s => FindWindowMetric(s, "gemini_5h")),
+                new IconSlotSpec(ProviderIconIds.AntigravityGemini7d, new WindowSpec(Color.FromArgb(26, 146, 82), "Gemini " + Strings.Tray_WeeklyLabel, LongDate: true), AntigravityGeminiWeeklyGuid, static s => FindWindowMetric(s, "gemini_weekly")),
+                new IconSlotSpec(ProviderIconIds.AntigravityClaudeGpt5h, new WindowSpec(Color.FromArgb(236, 92, 152), "Claude/GPT 5h", LongDate: false), AntigravityThirdParty5hGuid, static s => FindWindowMetric(s, "claude_and_gpt_5h")),
+                new IconSlotSpec(ProviderIconIds.AntigravityClaudeGpt7d, new WindowSpec(Color.FromArgb(190, 56, 114), "Claude/GPT " + Strings.Tray_WeeklyLabel, LongDate: true), AntigravityThirdPartyWeeklyGuid, static s => FindWindowMetric(s, "claude_and_gpt_weekly")),
             },
             menu,
             notifyEnabled,

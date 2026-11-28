@@ -640,14 +640,14 @@ internal sealed class DetailsForm : Form
         g.DrawString(initial, font, brush, badge, fmt);
     }
 
-    private static Color ResolveProviderAccent(string providerId, Color fallback, bool dark) =>
+    internal static Color ResolveProviderAccent(string providerId, Color fallback, bool dark) =>
         providerId switch
         {
-            // Match T3 Code's usageProviders.ts colors cleanly on dark and light surfaces.
+            // Distinct provider accents across dark and light surfaces.
             "claude" => Color.FromArgb(217, 119, 87),     // #d97757
             "codex" => dark ? Color.FromArgb(110, 168, 255) : Color.FromArgb(42, 116, 228),
             "cursor" => Color.FromArgb(139, 139, 139),    // #8b8b8b
-            "antigravity" => Color.FromArgb(140, 123, 209), // #8c7bd1
+            "antigravity" => dark ? Color.FromArgb(46, 204, 118) : Color.FromArgb(22, 158, 88),
             "grok" => Color.FromArgb(156, 120, 245),
             _ => fallback,
         };

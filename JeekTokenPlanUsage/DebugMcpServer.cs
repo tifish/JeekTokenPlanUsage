@@ -335,7 +335,7 @@ internal static class DebugMcpServer
                 new DetailsForm.WindowItem("Cursor Models", true, new UsageMetric(18, now.AddDays(19), 43200)),
                 new DetailsForm.WindowItem("Other Models", true, new UsageMetric(62, now.AddDays(19), 43200)),
             }, null),
-            new("antigravity", "Antigravity", Color.FromArgb(140, 123, 209), new[]
+            new("antigravity", "Antigravity", Color.FromArgb(46, 204, 118), new[]
             {
                 new DetailsForm.WindowItem("Gemini · 5h", false, new UsageMetric(20, now.AddHours(3), 300)),
                 new DetailsForm.WindowItem("Gemini · Weekly", true, new UsageMetric(37.5, now.AddDays(3).AddHours(4), 10080)),
@@ -381,6 +381,27 @@ internal static class DebugMcpServer
             SystemTheme.Apply(originalTheme);
         }
 
+        static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+        var providerAccents = new JsonObject();
+        foreach (DetailsForm.ProviderSection sec in sections)
+        {
+            providerAccents[sec.ProviderId] = new JsonObject
+            {
+                ["dark"] = ToHex(DetailsForm.ResolveProviderAccent(sec.ProviderId, sec.AccentColor, dark: true)),
+                ["light"] = ToHex(DetailsForm.ResolveProviderAccent(sec.ProviderId, sec.AccentColor, dark: false)),
+            };
+        }
+
+        SettingsForm.SettingsSnapshot settingsSnap = context.BuildSettingsSnapshot();
+        var providerSlotColors = new JsonObject();
+        foreach (SettingsForm.ProviderRowConfig row in settingsSnap.Providers)
+        {
+            var slotObj = new JsonObject();
+            foreach (SettingsForm.IconOption opt in row.Icons)
+                slotObj[opt.Id] = ToHex(opt.FrameColor);
+            providerSlotColors[row.ProviderId] = slotObj;
+        }
+
         bool ok = width > 300 && height > 400 && form.CurrentSections.Count == 5;
         var data = new JsonObject
         {
@@ -390,6 +411,8 @@ internal static class DebugMcpServer
             ["height"] = height,
             ["darkScreenshot"] = darkPath,
             ["lightScreenshot"] = lightPath,
+            ["providerAccents"] = providerAccents,
+            ["providerSlotColors"] = providerSlotColors,
         };
         return new JsonObject
         {
