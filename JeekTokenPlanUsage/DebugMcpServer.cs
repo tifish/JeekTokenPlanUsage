@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using JeekTools;
 using Microsoft.Data.Sqlite;
 using System.Text.Json.Nodes;
@@ -61,6 +62,7 @@ internal static class DebugMcpServer
         host.AddTool("probe_dependencies", _ => Task.FromResult(ProbeDependencies()));
         host.AddTool("probe_adapter_installation", _ => Task.FromResult(ProbeAdapterInstallation()));
         host.AddTool("probe_cli_parsers", _ => Task.FromResult(ProbeCliParsers()));
+        host.AddTool("probe_cli_isolation", _ => Task.FromResult(ProbeCliIsolation()));
         host.AddTool("probe_details_panel", args => InvokeOnUiAsync(() => ProbeDetailsPanel(context, args))
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
         host.AddTool("probe_settings_dialog", args => InvokeOnUiAsync(() => ProbeSettingsDialog(context, args))
@@ -305,6 +307,79 @@ internal static class DebugMcpServer
             ["grokOk"] = grokOk,
             ["paceOk"] = paceOk,
             ["antigravityWindowCount"] = agySnap.Windows?.Count ?? 0,
+        };
+        return new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() }),
+            ["structuredContent"] = data,
+            ["isError"] = !allOk,
+        };
+    }
+
+    private static JsonObject ProbeCliIsolation()
+    {
+        string neutralDir = CliProcessHelper.GetNeutralWorkingDirectory();
+        string emptyMcpPath = CliProcessHelper.GetEmptyMcpConfigPath();
+        bool neutralDirOk = Directory.Exists(neutralDir)
+            && !Directory.Exists(Path.Combine(neutralDir, ".git"))
+            && !File.Exists(Path.Combine(neutralDir, ".mcp.json"));
+        bool emptyMcpOk = File.Exists(emptyMcpPath)
+            && File.ReadAllText(emptyMcpPath).Trim() == "{\"mcpServers\":{}}";
+
+        static bool IsHiddenNeutral(ProcessStartInfo psi, string expectedDir) =>
+            !psi.UseShellExecute
+            && psi.CreateNoWindow
+            && psi.WindowStyle == ProcessWindowStyle.Hidden
+            && string.Equals(psi.WorkingDirectory, expectedDir, StringComparison.OrdinalIgnoreCase);
+
+        ProcessStartInfo claudePsi = ClaudeUsageProvider.CreateWindowsStartInfo("claude.exe");
+        var claudeArgs = claudePsi.ArgumentList.ToList();
+        int mcpIdx = claudeArgs.IndexOf("--mcp-config");
+        bool claudeOk = IsHiddenNeutral(claudePsi, neutralDir)
+            && claudeArgs.Contains("--strict-mcp-config")
+            && claudeArgs.Contains("--no-session-persistence")
+            && mcpIdx >= 0 && mcpIdx + 1 < claudeArgs.Count
+            && string.Equals(claudeArgs[mcpIdx + 1], emptyMcpPath, StringComparison.OrdinalIgnoreCase);
+
+        ProcessStartInfo codexPsi = CodexUsageProvider.CreateStartInfo("codex.exe");
+        var codexArgs = codexPsi.ArgumentList.ToList();
+        int cIdx = codexArgs.IndexOf("-c");
+        bool codexOk = IsHiddenNeutral(codexPsi, neutralDir)
+            && cIdx >= 0 && cIdx + 1 < codexArgs.Count
+            && codexArgs[cIdx + 1] == "features.plugins=false";
+
+        ProcessStartInfo agyPsi = AntigravityUsageProvider.CreateHeadlessStartInfo("agy.exe");
+        bool agyOk = IsHiddenNeutral(agyPsi, neutralDir);
+
+        ProcessStartInfo grokPsi = GrokUsageProvider.CreateStartInfo("grok.exe");
+        bool grokOk = IsHiddenNeutral(grokPsi, neutralDir);
+
+        bool fullscreenClassifyOk = UserActivity.IsFullscreenNotificationState(2)
+            && UserActivity.IsFullscreenNotificationState(3)
+            && !UserActivity.IsFullscreenNotificationState(1)
+            && !UserActivity.IsFullscreenNotificationState(4)
+            && !UserActivity.IsFullscreenNotificationState(5)
+            && !UserActivity.IsFullscreenNotificationState(6)
+            && !UserActivity.IsFullscreenNotificationState(7);
+
+        bool qunsOk = UserActivity.TryGetNotificationState(out int liveQuns);
+        AwayReason liveAway = UserActivity.GetAwayReason(TimeSpan.FromMinutes(5));
+
+        bool allOk = neutralDirOk && emptyMcpOk && claudeOk && codexOk && agyOk && grokOk && fullscreenClassifyOk;
+        var data = new JsonObject
+        {
+            ["neutralDir"] = neutralDir,
+            ["neutralDirOk"] = neutralDirOk,
+            ["emptyMcpPath"] = emptyMcpPath,
+            ["emptyMcpOk"] = emptyMcpOk,
+            ["claudeOk"] = claudeOk,
+            ["codexOk"] = codexOk,
+            ["antigravityOk"] = agyOk,
+            ["grokOk"] = grokOk,
+            ["fullscreenClassifyOk"] = fullscreenClassifyOk,
+            ["liveQunsAvailable"] = qunsOk,
+            ["liveQuns"] = liveQuns,
+            ["liveAwayReason"] = liveAway.ToString(),
         };
         return new JsonObject
         {

@@ -292,6 +292,7 @@ if __name__ == "__main__":
         "probe_startup_shortcut",
         "probe_dependencies",
         "probe_cli_parsers",
+        "probe_cli_isolation",
         "probe_details_panel",
         "probe_settings_dialog",
     ):

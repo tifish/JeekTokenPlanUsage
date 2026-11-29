@@ -41,6 +41,12 @@ public sealed class GrokUsageProvider : IUsageProvider
 
     public string Name => "Grok";
 
+    internal static ProcessStartInfo CreateStartInfo(string grokPath) =>
+        CliProcessHelper.CreateStartInfo(
+            grokPath,
+            new[] { "agent", "stdio" },
+            ProxyProbeUri);
+
     public async Task<UsageSnapshot> GetUsageAsync(CancellationToken ct)
     {
         string? grokPath = ResolveGrokPath();
@@ -51,10 +57,7 @@ public sealed class GrokUsageProvider : IUsageProvider
         }
 
         Log.Info($"Grok usage probe via CLI stdio: {Path.GetFileName(grokPath)} agent stdio");
-        ProcessStartInfo psi = CliProcessHelper.CreateStartInfo(
-            grokPath,
-            new[] { "agent", "stdio" },
-            ProxyProbeUri);
+        ProcessStartInfo psi = CreateStartInfo(grokPath);
 
         using var process = new Process { StartInfo = psi };
         try

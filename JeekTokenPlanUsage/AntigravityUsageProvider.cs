@@ -69,14 +69,17 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
         return await Task.Run(() => ProbeViaConPty(agyPath, ct), ct);
     }
 
-    private static async Task<UsageSnapshot?> ProbeHeadlessJsonAsync(string agyPath, CancellationToken ct)
-    {
-        Log.Info($"Antigravity usage probe via headless JSON: {Path.GetFileName(agyPath)} -p /usage --output-format json");
-        ProcessStartInfo psi = CliProcessHelper.CreateStartInfo(
+    internal static ProcessStartInfo CreateHeadlessStartInfo(string agyPath) =>
+        CliProcessHelper.CreateStartInfo(
             agyPath,
             new[] { "-p", "/usage", "--output-format", "json" },
             ProxyProbeUri,
             removeAntigravityEnv: true);
+
+    private static async Task<UsageSnapshot?> ProbeHeadlessJsonAsync(string agyPath, CancellationToken ct)
+    {
+        Log.Info($"Antigravity usage probe via headless JSON: {Path.GetFileName(agyPath)} -p /usage --output-format json");
+        ProcessStartInfo psi = CreateHeadlessStartInfo(agyPath);
 
         using var process = new Process { StartInfo = psi };
         try
@@ -480,7 +483,12 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
             Dictionary<string, string> env = CliProcessHelper.BuildChildEnvironment(
                 ProxyProbeUri,
                 removeAntigravityEnv: true);
-            using var session = ConPtySession.Start($"\"{agyPath}\"", cols: 140, rows: 80, environment: env);
+            using var session = ConPtySession.Start(
+                $"\"{agyPath}\"",
+                workingDirectory: CliProcessHelper.GetNeutralWorkingDirectory(),
+                cols: 140,
+                rows: 80,
+                environment: env);
             DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(ConPtyTimeoutSeconds);
             DateTimeOffset started = DateTimeOffset.UtcNow;
             bool sentUsage = false;

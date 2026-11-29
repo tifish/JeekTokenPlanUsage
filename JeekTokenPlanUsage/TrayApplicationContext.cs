@@ -1690,12 +1690,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _claudeBusy = true;
         try
         {
-            if (!force && UserActivity.IsAway(IdlePause))
+            AwayReason awayReason = force ? AwayReason.None : UserActivity.GetAwayReason(IdlePause);
+            if (awayReason != AwayReason.None)
             {
                 if (!_claudeIdlePaused)
                 {
                     _claudeIdlePaused = true;
-                    Log.Info("Claude polling paused while user is idle or workstation is locked");
+                    Log.Info($"Claude polling paused while {UserActivity.DescribeAwayReason(awayReason)}");
                 }
 
                 _claudeTimer.Interval = ToTimerInterval(IdleCheckInterval);
@@ -1856,12 +1857,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _codexBusy = true;
         try
         {
-            if (!force && UserActivity.IsAway(IdlePause))
+            AwayReason awayReason = force ? AwayReason.None : UserActivity.GetAwayReason(IdlePause);
+            if (awayReason != AwayReason.None)
             {
                 if (!_codexIdlePaused)
                 {
                     _codexIdlePaused = true;
-                    Log.Info("Codex polling paused while user is idle or workstation is locked");
+                    Log.Info($"Codex polling paused while {UserActivity.DescribeAwayReason(awayReason)}");
                 }
 
                 _codexTimer.Interval = ToTimerInterval(IdleCheckInterval);
@@ -1984,12 +1986,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _antigravityBusy = true;
         try
         {
-            if (!force && UserActivity.IsAway(IdlePause))
+            AwayReason awayReason = force ? AwayReason.None : UserActivity.GetAwayReason(IdlePause);
+            if (awayReason != AwayReason.None)
             {
                 if (!_antigravityIdlePaused)
                 {
                     _antigravityIdlePaused = true;
-                    Log.Info("Antigravity polling paused while user is idle or workstation is locked");
+                    Log.Info($"Antigravity polling paused while {UserActivity.DescribeAwayReason(awayReason)}");
                 }
 
                 _antigravityTimer.Interval = ToTimerInterval(IdleCheckInterval);
@@ -2091,12 +2094,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _grokBusy = true;
         try
         {
-            if (!force && UserActivity.IsAway(IdlePause))
+            AwayReason awayReason = force ? AwayReason.None : UserActivity.GetAwayReason(IdlePause);
+            if (awayReason != AwayReason.None)
             {
                 if (!_grokIdlePaused)
                 {
                     _grokIdlePaused = true;
-                    Log.Info("Grok polling paused while user is idle or workstation is locked");
+                    Log.Info($"Grok polling paused while {UserActivity.DescribeAwayReason(awayReason)}");
                 }
 
                 _grokTimer.Interval = ToTimerInterval(IdleCheckInterval);

@@ -48,4 +48,4 @@ grok agent stdio
 
 - 查找顺序：`%USERPROFILE%\.grok\bin\grok.exe`、`%USERPROFILE%\.grok\bin\agent.exe` 及 `where.exe`
 - 认证失败标记为 `UsageErrorKind.Auth`，提示 `grok login` 并监听 `~/.grok/auth.json` 签名变化自动恢复
-- 错误时采用指数退避（封顶 1 小时），支持空闲/锁屏暂停
+- 错误时采用指数退避（封顶 1 小时），支持空闲/锁屏/全屏应用暂停

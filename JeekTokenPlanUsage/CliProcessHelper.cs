@@ -8,6 +8,38 @@ namespace JeekTokenPlanUsage;
 internal static class CliProcessHelper
 {
     private const int WhereTimeoutMs = 5000;
+    private const string EmptyMcpConfigJson = "{\"mcpServers\":{}}";
+
+    /// Returns a clean, dedicated temporary directory with no repository or project config
+    /// files so spawned provider CLIs do not scan git repos or load project MCP/hooks.
+    public static string GetNeutralWorkingDirectory()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "JeekTokenPlanUsage", "cli-probe");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+        catch
+        {
+            return Path.GetTempPath();
+        }
+    }
+
+    /// Returns a path to an empty MCP config JSON file (`{"mcpServers":{}}`) inside the
+    /// neutral working directory, used with `--strict-mcp-config` so usage probes never
+    /// launch user or project MCP servers.
+    public static string GetEmptyMcpConfigPath()
+    {
+        string path = Path.Combine(GetNeutralWorkingDirectory(), "empty-mcp.json");
+        try
+        {
+            if (!File.Exists(path) || File.ReadAllText(path) != EmptyMcpConfigJson)
+                File.WriteAllText(path, EmptyMcpConfigJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        catch { }
+        return path;
+    }
 
     /// Resolves a CLI executable from explicit candidate paths first, then PATH via where.exe.
     public static string? ResolveExecutable(
@@ -69,6 +101,7 @@ internal static class CliProcessHelper
                 psi.ArgumentList.Add(arg);
         }
 
+        psi.WorkingDirectory = GetNeutralWorkingDirectory();
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         psi.WindowStyle = ProcessWindowStyle.Hidden;

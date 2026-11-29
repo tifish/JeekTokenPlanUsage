@@ -7,8 +7,10 @@
 直接调用 Codex CLI 内置的 `app-server` stdio JSON-RPC 接口（与 T3 Code 相同），不再手动解析 `auth.json` 或调用 `curl.exe`：
 
 ```text
-codex app-server --stdio
+codex app-server --stdio -c features.plugins=false
 ```
+
+（子进程在独立的空临时目录 `%TEMP%\JeekTokenPlanUsage\cli-probe` 下以 `CreateNoWindow = true` 运行，并通过 `-c features.plugins=false` 禁用插件同步，避免每次轮询后台拉起 `git.exe`。）
 
 1. 发送 `initialize` 请求并等待 `id: 1` 响应
 2. 发送 `initialized` 通知
@@ -30,4 +32,4 @@ codex app-server --stdio
 - 查找顺序：`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`、`%APPDATA%\npm\codex.cmd` 及 `where.exe`
 - 代理设置通过环境变量传递给 `codex` 子进程
 - JSON-RPC 返回认证错误（如 `codex account authentication required`）时标记 `UsageErrorKind.Auth`，提示登录并监听 `auth.json` 签名变化自动恢复
-- 错误时按指数退避重试（封顶 1 小时），支持空闲/锁屏暂停
+- 错误时按指数退避重试（封顶 1 小时），支持空闲/锁屏/全屏应用暂停

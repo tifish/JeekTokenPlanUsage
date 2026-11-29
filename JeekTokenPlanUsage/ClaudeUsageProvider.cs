@@ -37,24 +37,30 @@ public sealed class ClaudeUsageProvider : IUsageProvider
 
     public string Name => "Claude";
 
+    internal static ProcessStartInfo CreateWindowsStartInfo(string winCli) =>
+        CliProcessHelper.CreateStartInfo(
+            winCli,
+            new[]
+            {
+                "--output-format", "stream-json",
+                "--input-format", "stream-json",
+                "--verbose",
+                "--print",
+                "--permission-prompt-tool", "stdio",
+                "--strict-mcp-config",
+                "--mcp-config", CliProcessHelper.GetEmptyMcpConfigPath(),
+                "--no-session-persistence",
+            },
+            ProxyProbeUri,
+            removeClaudeEnv: true);
+
     public async Task<UsageSnapshot> GetUsageAsync(CancellationToken ct)
     {
         string? winCli = ResolveWindowsClaudePath();
         if (winCli is not null)
         {
             Log.Info($"Claude usage probe via Windows CLI: {Path.GetFileName(winCli)}");
-            ProcessStartInfo psi = CliProcessHelper.CreateStartInfo(
-                winCli,
-                new[]
-                {
-                    "--output-format", "stream-json",
-                    "--input-format", "stream-json",
-                    "--verbose",
-                    "--print",
-                    "--permission-prompt-tool", "stdio",
-                },
-                ProxyProbeUri,
-                removeClaudeEnv: true);
+            ProcessStartInfo psi = CreateWindowsStartInfo(winCli);
             return await ProbeControlUsageAsync(psi, "Windows", ct);
         }
 
@@ -66,8 +72,9 @@ public sealed class ClaudeUsageProvider : IUsageProvider
 
             Log.Info($"Claude usage probe via WSL CLI ({distro})");
             const string cmd =
-                "if command -v claude >/dev/null 2>&1; then exec claude --output-format stream-json --input-format stream-json --verbose --print --permission-prompt-tool stdio; " +
-                "elif [ -x \"$HOME/.local/bin/claude\" ]; then exec \"$HOME/.local/bin/claude\" --output-format stream-json --input-format stream-json --verbose --print --permission-prompt-tool stdio; " +
+                "cd /tmp 2>/dev/null || true; " +
+                "if command -v claude >/dev/null 2>&1; then exec claude --output-format stream-json --input-format stream-json --verbose --print --permission-prompt-tool stdio --strict-mcp-config --mcp-config '{\"mcpServers\":{}}' --no-session-persistence; " +
+                "elif [ -x \"$HOME/.local/bin/claude\" ]; then exec \"$HOME/.local/bin/claude\" --output-format stream-json --input-format stream-json --verbose --print --permission-prompt-tool stdio --strict-mcp-config --mcp-config '{\"mcpServers\":{}}' --no-session-persistence; " +
                 "else exit 127; fi";
             ProcessStartInfo psi = CliProcessHelper.CreateStartInfo(
                 "wsl.exe",

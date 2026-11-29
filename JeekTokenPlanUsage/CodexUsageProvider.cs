@@ -24,6 +24,14 @@ public sealed class CodexUsageProvider : IUsageProvider
 
     public string Name => "Codex";
 
+    internal static ProcessStartInfo CreateStartInfo(string codexPath) =>
+        CliProcessHelper.CreateStartInfo(
+            codexPath,
+            // Disable plugin sync so app-server does not spawn background `git.exe`
+            // subprocesses on every usage poll.
+            new[] { "app-server", "--stdio", "-c", "features.plugins=false" },
+            ProxyProbeUri);
+
     public async Task<UsageSnapshot> GetUsageAsync(CancellationToken ct)
     {
         string? codexPath = ResolveCodexPath();
@@ -34,10 +42,7 @@ public sealed class CodexUsageProvider : IUsageProvider
         }
 
         Log.Info($"Codex usage probe via CLI app-server: {Path.GetFileName(codexPath)}");
-        ProcessStartInfo psi = CliProcessHelper.CreateStartInfo(
-            codexPath,
-            new[] { "app-server", "--stdio" },
-            ProxyProbeUri);
+        ProcessStartInfo psi = CreateStartInfo(codexPath);
 
         using var process = new Process { StartInfo = psi };
         try

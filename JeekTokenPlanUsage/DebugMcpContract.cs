@@ -12,6 +12,7 @@ internal static class DebugMcpContract
         Tool("probe_startup_shortcut", "Create, inspect and remove an isolated startup shortcut without changing the user's startup entries.", new JsonObject()),
         Tool("probe_adapter_installation", "Test first install, replacement with an open file, stale backup cleanup and timestamps in an isolated directory.", new JsonObject()),
         Tool("probe_cli_parsers", "Verify Claude, Codex, Cursor, Antigravity (headless JSON and ConPTY), and Grok CLI parsers plus T3 Code pace calculations using synthetic payloads.", new JsonObject()),
+        Tool("probe_cli_isolation", "Verify hidden CLI launch isolation (neutral working directory, empty strict MCP config for Claude, disabled plugin sync for Codex) and fullscreen-app pause classification.", new JsonObject()),
         Tool(
             "probe_details_panel",
             "Render an isolated T3 Code-style DetailsForm with synthetic multi-provider usage cards and optionally save PNG screenshots for visual inspection.",
