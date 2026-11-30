@@ -295,6 +295,7 @@ if __name__ == "__main__":
         "probe_cli_isolation",
         "probe_details_panel",
         "probe_settings_dialog",
+        "probe_window_activation",
     ):
         call(probe, {})
         print("PASS:", probe)

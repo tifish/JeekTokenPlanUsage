@@ -140,6 +140,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private ToolStripMenuItem _settingsItem = null!;
     internal bool IsDarkTheme => Application.IsDarkModeEnabled;
     internal string CurrentThemeSetting => _settings.Theme;
+    internal SettingsForm? ActiveSettingsForm => _settingsForm;
 
     private ToolStripMenuItem _openLogItem = null!;
     private ToolStripMenuItem _checkUpdateItem = null!;
@@ -344,13 +345,12 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         ProductMcpServer.Start(this);
     }
 
-    private static void ShowAbout()
-    {
-        using var about = new AboutForm();
-        about.ShowDialog();
-    }
+    private void ShowAbout() => ShowAboutDialog();
 
-    internal void ShowSettings(string? initialPage = null)
+    internal void ShowSettings(string? initialPage = null) =>
+        ShowSettingsAt(Cursor.Position, initialPage);
+
+    internal void ShowSettingsAt(Point anchorPoint, string? initialPage = null)
     {
         if (_disposed)
             return;
@@ -358,7 +358,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         {
             if (!string.IsNullOrWhiteSpace(initialPage))
                 _settingsForm.SelectPage(initialPage);
-            _settingsForm.Activate();
+            WindowActivation.ShowAndActivate(_settingsForm, anchorPoint);
             return;
         }
 
@@ -367,8 +367,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             result => _ = ApplySettingsAsync(result),
             initialPage);
         _settingsForm.FormClosed += (_, _) => _settingsForm = null;
-        _settingsForm.Show();
-        _settingsForm.Activate();
+        WindowActivation.ShowAndActivate(_settingsForm, anchorPoint);
     }
 
     internal SettingsForm.SettingsSnapshot BuildSettingsSnapshot() => new(
@@ -1575,18 +1574,21 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _detailsForm.ShowAt(Cursor.Position, sections);
     }
 
-    private void ShowAboutForMcp()
+    private void ShowAboutForMcp() => ShowAboutDialog();
+
+    private void ShowAboutDialog()
     {
+        if (_disposed)
+            return;
         if (_aboutForm is { IsDisposed: false })
         {
-            _aboutForm.Activate();
+            WindowActivation.ShowAndActivate(_aboutForm, Cursor.Position);
             return;
         }
 
         _aboutForm = new AboutForm();
         _aboutForm.FormClosed += (_, _) => _aboutForm = null;
-        _aboutForm.Show();
-        _aboutForm.Activate();
+        WindowActivation.ShowAndActivate(_aboutForm, Cursor.Position);
     }
 
     private void ScheduleExitForMcp()

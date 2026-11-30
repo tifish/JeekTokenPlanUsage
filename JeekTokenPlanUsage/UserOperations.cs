@@ -17,8 +17,7 @@ public sealed partial class TrayApplicationContext
         SetOperationStatus("awaiting_user", message);
         using var form = new ConfirmationForm(title, message, yes, no, cancel);
         _confirmationForm = form;
-        form.Show();
-        form.Activate();
+        WindowActivation.ShowAndActivate(form, Cursor.Position);
         try { return await form.Completion; }
         finally { _confirmationForm = null; }
     }
@@ -27,7 +26,8 @@ public sealed partial class TrayApplicationContext
     {
         if (UserOperationBusy)
         {
-            _confirmationForm?.Activate();
+            if (_confirmationForm is { IsDisposed: false })
+                WindowActivation.ShowAndActivate(_confirmationForm, Cursor.Position);
             return;
         }
         _ = SwitchStorageModeAsync(mode, customRoot);
@@ -86,7 +86,8 @@ public sealed partial class TrayApplicationContext
     {
         if (_disposed || _updateInProgress || UserOperationBusy || (!manual && _paused))
         {
-            if (manual) _confirmationForm?.Activate();
+            if (manual && _confirmationForm is { IsDisposed: false })
+                WindowActivation.ShowAndActivate(_confirmationForm, Cursor.Position);
             return;
         }
         _updateInProgress = true;

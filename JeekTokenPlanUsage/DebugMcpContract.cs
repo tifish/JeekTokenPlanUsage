@@ -28,6 +28,10 @@ internal static class DebugMcpContract
                 ["saveScreenshots"] = Prop("boolean", "When true, saves rendered dark and light PNGs for each settings page under TEMP and returns their paths."),
             }),
         Tool(
+            "probe_window_activation",
+            "Verify multi-monitor dialog placement, off-screen/minimized recovery, and foreground Z-order activation for SettingsForm.",
+            new JsonObject()),
+        Tool(
             "probe_dependencies",
             "Verify managed/native SQLite loading and a parameterized Unicode read/write in a private in-memory database; returns versions and roundTrip. No credentials or live databases are accessed.",
             new JsonObject()),

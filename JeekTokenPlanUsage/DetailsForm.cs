@@ -846,41 +846,7 @@ internal sealed class DetailsForm : Form
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
-    private void ForceForeground()
-    {
-        IntPtr fore = GetForegroundWindow();
-        if (fore == Handle)
-            return;
-
-        uint foreThread = GetWindowThreadProcessId(fore, out _);
-        uint currentThread = GetCurrentThreadId();
-        if (foreThread == 0 || foreThread == currentThread)
-        {
-            SetForegroundWindow(Handle);
-            return;
-        }
-
-        AttachThreadInput(foreThread, currentThread, true);
-        try { SetForegroundWindow(Handle); }
-        finally { AttachThreadInput(foreThread, currentThread, false); }
-    }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    private void ForceForeground() => WindowActivation.ForceForeground(Handle);
 
     private const int WH_MOUSE_LL = 14;
     private const int WM_LBUTTONDOWN = 0x0201;

@@ -127,6 +127,8 @@ argument is ignored and cannot authorize installation.
 
 `probe_settings_dialog` verifies legacy `IconMode` migration, isolated `SettingsForm` controls, page switching, validation, and dark/light rendering across all pages; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%`.
 
+`probe_window_activation` verifies multi-monitor dialog placement, off-screen/minimized recovery, and foreground Z-order activation for `SettingsForm`.
+
 `probe_dependencies` takes no arguments and checks the deployed SQLite libraries
 with a parameterized Unicode read/write in a private in-memory database. It
 returns `sqliteVersion`, `managedSqliteVersion`, and `roundTrip`. It also emits

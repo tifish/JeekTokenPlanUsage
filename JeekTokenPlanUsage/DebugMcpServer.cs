@@ -67,6 +67,8 @@ internal static class DebugMcpServer
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
         host.AddTool("probe_settings_dialog", args => InvokeOnUiAsync(() => ProbeSettingsDialog(context, args))
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
+        host.AddTool("probe_window_activation", _ => InvokeOnUiAsync(() => ProbeWindowActivation(context))
+            .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
         host.AddTool("probe_startup_shortcut", _ => InvokeOnUiAsync(ProbeStartupShortcut)
             .ContinueWith(task => (JsonObject)task.GetAwaiter().GetResult()!));
 
@@ -778,6 +780,120 @@ internal static class DebugMcpServer
             ["width"] = width,
             ["height"] = height,
             ["screenshots"] = screenshots,
+        };
+        return new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() }),
+            ["structuredContent"] = data,
+            ["isError"] = !ok,
+        };
+    }
+
+    private static JsonObject ProbeWindowActivation(TrayApplicationContext context)
+    {
+        // 1. Pure multi-monitor centering & clamping checks (including negative coordinates).
+        var leftWork = new Rectangle(-3680, 0, 1760, 1080);
+        var primaryWork = new Rectangle(160, 0, 1760, 1080);
+        var dialogSize = new Size(720, 480);
+
+        Point leftPos = WindowActivation.ComputeCenteredLocation(leftWork, dialogSize);
+        bool leftCenteredOk = leftPos == new Point(-3680 + (1760 - 720) / 2, (1080 - 480) / 2);
+
+        Point clampedOversized = WindowActivation.ComputeCenteredLocation(new Rectangle(100, 50, 400, 300), new Size(600, 500));
+        bool oversizedClampOk = clampedOversized == new Point(100, 50);
+
+        bool repositionSameScreenOk = !WindowActivation.NeedsRepositionToScreen(new Rectangle(200, 100, 720, 480), primaryWork);
+        bool repositionOtherScreenOk = WindowActivation.NeedsRepositionToScreen(new Rectangle(678, 301, 720, 480), leftWork);
+        bool repositionOffscreenOk = WindowActivation.NeedsRepositionToScreen(new Rectangle(-32000, -32000, 720, 480), primaryWork);
+        bool geometryOk = leftCenteredOk && oversizedClampOk && repositionSameScreenOk && repositionOtherScreenOk && repositionOffscreenOk;
+
+        // 2. Live SettingsForm open on target screen + minimized/off-screen recovery on re-open.
+        bool wasAlreadyOpen = context.ActiveSettingsForm is { IsDisposed: false };
+        Screen[] screens = Screen.AllScreens;
+        Screen firstTarget = screens.FirstOrDefault(s => !s.Primary) ?? Screen.PrimaryScreen ?? screens[0];
+        Screen secondTarget = Screen.PrimaryScreen ?? screens[0];
+
+        Point firstAnchor = new(
+            firstTarget.WorkingArea.Left + firstTarget.WorkingArea.Width / 2,
+            firstTarget.WorkingArea.Top + firstTarget.WorkingArea.Height / 2);
+        Point secondAnchor = new(
+            secondTarget.WorkingArea.Left + secondTarget.WorkingArea.Width / 2,
+            secondTarget.WorkingArea.Top + secondTarget.WorkingArea.Height / 2);
+
+        bool firstOpenVisible = false;
+        bool firstOnTargetScreen = false;
+        bool firstNotOccluded = false;
+        bool firstForeground = false;
+        string firstBounds = string.Empty;
+
+        bool reopenRestored = false;
+        bool reopenOnSecondScreen = false;
+        bool reopenNotOccluded = false;
+        bool reopenForeground = false;
+        string reopenBounds = string.Empty;
+
+        try
+        {
+            if (wasAlreadyOpen)
+                context.ActiveSettingsForm!.Close();
+
+            context.ShowSettingsAt(firstAnchor);
+            Application.DoEvents();
+
+            SettingsForm? form = context.ActiveSettingsForm;
+            if (form is { IsDisposed: false })
+            {
+                IntPtr hwnd = form.Handle;
+                firstOpenVisible = form.Visible && WindowActivation.IsVisibleAndRestored(hwnd);
+                firstOnTargetScreen = !WindowActivation.NeedsRepositionToScreen(form.Bounds, firstTarget.WorkingArea);
+                firstNotOccluded = !WindowActivation.IsOccludedByNormalWindow(hwnd);
+                firstForeground = WindowActivation.IsForeground(hwnd);
+                firstBounds = form.Bounds.ToString();
+
+                // Simulate a user losing the window (stranded off-screen and minimized),
+                // then selecting Settings again from the tray menu on another monitor.
+                form.Location = new Point(-32000, -32000);
+                form.WindowState = FormWindowState.Minimized;
+                Application.DoEvents();
+
+                context.ShowSettingsAt(secondAnchor);
+                Application.DoEvents();
+
+                hwnd = form.Handle;
+                reopenRestored = form.Visible && form.WindowState == FormWindowState.Normal && WindowActivation.IsVisibleAndRestored(hwnd);
+                reopenOnSecondScreen = !WindowActivation.NeedsRepositionToScreen(form.Bounds, secondTarget.WorkingArea);
+                reopenNotOccluded = !WindowActivation.IsOccludedByNormalWindow(hwnd);
+                reopenForeground = WindowActivation.IsForeground(hwnd);
+                reopenBounds = form.Bounds.ToString();
+            }
+        }
+        finally
+        {
+            if (!wasAlreadyOpen && context.ActiveSettingsForm is { IsDisposed: false } active)
+                active.Close();
+        }
+
+        bool liveOk = firstOpenVisible && firstOnTargetScreen && firstNotOccluded
+            && reopenRestored && reopenOnSecondScreen && reopenNotOccluded;
+        bool ok = geometryOk && liveOk;
+
+        var data = new JsonObject
+        {
+            ["ok"] = ok,
+            ["screenCount"] = screens.Length,
+            ["geometryOk"] = geometryOk,
+            ["firstTargetScreen"] = firstTarget.DeviceName,
+            ["firstOpenVisible"] = firstOpenVisible,
+            ["firstOnTargetScreen"] = firstOnTargetScreen,
+            ["firstNotOccluded"] = firstNotOccluded,
+            ["firstForeground"] = firstForeground,
+            ["firstBounds"] = firstBounds,
+            ["secondTargetScreen"] = secondTarget.DeviceName,
+            ["reopenRestored"] = reopenRestored,
+            ["reopenOnSecondScreen"] = reopenOnSecondScreen,
+            ["reopenNotOccluded"] = reopenNotOccluded,
+            ["reopenForeground"] = reopenForeground,
+            ["reopenBounds"] = reopenBounds,
         };
         return new JsonObject
         {
