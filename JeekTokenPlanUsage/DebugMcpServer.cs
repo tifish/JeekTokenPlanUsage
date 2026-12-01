@@ -559,6 +559,7 @@ internal static class DebugMcpServer
         }
 
         bool controlsOk = false;
+        bool iconChipsOk = false;
         bool interactionOk = false;
         bool validationOk = false;
         double switchProvidersMs = -1;
@@ -614,6 +615,41 @@ internal static class DebugMcpServer
                 var customStorageRoot = FindNamedChild(darkForm, "CustomStorageRoot") as TextBox;
                 var browseStorage = FindNamedChild(darkForm, "BrowseStorageFolder") as Button;
                 var storageConfigPath = FindNamedChild(darkForm, "StorageConfigPath") as Label;
+
+                var providersPage = FindNamedChild(darkForm, "Page_providers") as Control;
+                darkForm.SelectPage(SettingsForm.ProvidersPageId);
+                darkForm.PerformLayout();
+                var allIconChips = new List<SettingsForm.IconToggleChip>();
+                bool allIconsAreChips = true;
+                foreach (SettingsForm.ProviderRowConfig row in snapshot.Providers)
+                {
+                    foreach (SettingsForm.IconOption opt in row.Icons)
+                    {
+                        if (FindNamedChild(darkForm, $"Icon_{row.ProviderId}_{opt.Id}") is SettingsForm.IconToggleChip chip)
+                            allIconChips.Add(chip);
+                        else
+                            allIconsAreChips = false;
+                    }
+                }
+                bool chipsFitInsidePage = providersPage is not null
+                    && allIconChips.All(c =>
+                    {
+                        Point inPage = providersPage.PointToClient(c.PointToScreen(new Point(c.Width, c.Height)));
+                        Size minPref = c.MeasurePreferredSize(c.Font, c.DeviceDpi);
+                        return inPage.X <= providersPage.ClientSize.Width
+                            && inPage.Y <= providersPage.ClientSize.Height
+                            && c.Width >= minPref.Width
+                            && c.Height >= minPref.Height;
+                    });
+                iconChipsOk = allIconsAreChips
+                    && allIconChips.Count > 0
+                    && chipsFitInsidePage
+                    && allIconChips.All(c => c.FrameColor != Color.Empty
+                        && c.Width == allIconChips[0].Width
+                        && c.Height == allIconChips[0].Height
+                        && c.Width >= 100
+                        && c.Height >= 22);
+                darkForm.SelectPage(SettingsForm.GeneralPageId);
 
                 controlsOk = navGeneral is not null
                     && navProviders is not null
@@ -766,7 +802,7 @@ internal static class DebugMcpServer
             SystemTheme.Apply(originalTheme);
         }
 
-        bool ok = singleOk && noneOk && explicitOk && controlsOk && interactionOk && validationOk && width > 500 && height > 300;
+        bool ok = singleOk && noneOk && explicitOk && controlsOk && iconChipsOk && interactionOk && validationOk && width > 500 && height > 300;
         var data = new JsonObject
         {
             ["ok"] = ok,
@@ -774,6 +810,7 @@ internal static class DebugMcpServer
             ["noneMigrationOk"] = noneOk,
             ["explicitEmptyOk"] = explicitOk,
             ["controlsOk"] = controlsOk,
+            ["iconChipsOk"] = iconChipsOk,
             ["interactionOk"] = interactionOk,
             ["validationOk"] = validationOk,
             ["switchProvidersMs"] = Math.Round(switchProvidersMs, 2),

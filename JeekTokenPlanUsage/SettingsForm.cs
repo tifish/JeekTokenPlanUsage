@@ -208,74 +208,290 @@ internal sealed class SettingsForm : Form
         public BufferedPanel() => DoubleBuffered = true;
     }
 
-    private sealed class SwatchEntry
+    private sealed class BufferedTableLayoutPanel : TableLayoutPanel
     {
-        public required CheckBox CheckBox { get; init; }
-        public required Bitmap ActiveSwatch { get; init; }
-        public required Bitmap DimmedSwatch { get; init; }
-        public required int SwatchPx { get; init; }
-        public required int GapPx { get; init; }
+        public BufferedTableLayoutPanel() => DoubleBuffered = true;
     }
 
-    /// Double-buffered TableLayoutPanel that paints per-icon color swatches
-    /// directly beside each CheckBox, avoiding 22 extra FlowLayoutPanel and
-    /// PictureBox child HWNDs on the Providers & icons page.
-    private sealed class SwatchGridPanel : TableLayoutPanel
+    /// Unified toggle chip representing a single tray icon option: combines the
+    /// icon's frame color indicator (circular dot + tinted active pill) and its
+    /// checked state into one clean control instead of placing a colored square
+    /// next to a native checkbox square. Inherits from CheckBox so keyboard,
+    /// accessibility, and Debug MCP inspection continue to work natively.
+    internal sealed class IconToggleChip : CheckBox
     {
-        private readonly List<SwatchEntry> _entries = new();
+        private bool _hovered;
+        private bool _pressed;
 
-        public SwatchGridPanel() => DoubleBuffered = true;
+        public Color FrameColor { get; }
 
-        public void AddSwatch(SwatchEntry entry) => _entries.Add(entry);
-
-        private Rectangle SwatchBounds(SwatchEntry entry)
+        public IconToggleChip(Color frameColor)
         {
-            int x = entry.CheckBox.Left - entry.GapPx - entry.SwatchPx;
-            int y = entry.CheckBox.Top + (entry.CheckBox.Height - entry.SwatchPx) / 2;
-            return new Rectangle(x, y, entry.SwatchPx, entry.SwatchPx);
+            FrameColor = frameColor;
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.UserPaint
+                | ControlStyles.ResizeRedraw,
+                true);
+            AutoSize = false;
+            UseMnemonic = false;
+            Cursor = Cursors.Hand;
+        }
+
+        public Size MeasurePreferredSize(Font font, int dpi)
+        {
+            float scale = Math.Max(1f, dpi / 96f);
+            int padLeft = (int)Math.Round(10f * scale);
+            int dotSize = (int)Math.Round(8f * scale);
+            int dotGap = (int)Math.Round(7f * scale);
+            int checkGap = (int)Math.Round(8f * scale);
+            int checkWidth = (int)Math.Round(10f * scale);
+            int padRight = (int)Math.Round(10f * scale);
+
+            Size textSize = TextRenderer.MeasureText(
+                Text,
+                font,
+                new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+
+            int width = padLeft + dotSize + dotGap + textSize.Width + (int)Math.Ceiling(4f * scale) + checkGap + checkWidth + padRight;
+            int height = Math.Max((int)Math.Round(26f * scale), textSize.Height + (int)Math.Round(10f * scale));
+            return new Size(width, height);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            if (!Enabled)
+            {
+                _hovered = false;
+                _pressed = false;
+            }
+            Invalidate();
+        }
+
+        protected override void OnCheckedChanged(EventArgs e)
+        {
+            base.OnCheckedChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (Enabled)
+            {
+                _hovered = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hovered = false;
+            _pressed = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs mevent)
+        {
+            base.OnMouseDown(mevent);
+            if (Enabled && mevent.Button == MouseButtons.Left)
+            {
+                _pressed = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs mevent)
+        {
+            base.OnMouseUp(mevent);
+            if (_pressed)
+            {
+                _pressed = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            Invalidate();
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            base.OnPaint(e);
-            foreach (SwatchEntry entry in _entries)
+            Graphics g = e.Graphics;
+            bool dark = Application.IsDarkModeEnabled;
+            Color canvas = Parent?.BackColor ?? SystemColors.Window;
+            g.Clear(canvas);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            float scale = Math.Max(1f, DeviceDpi / 96f);
+            float borderInset = 0.75f * scale;
+            RectangleF pillRect = new(
+                borderInset,
+                borderInset,
+                Math.Max(2f, Width - borderInset * 2f),
+                Math.Max(2f, Height - borderInset * 2f));
+            float radius = 6f * scale;
+
+            Color accent = AdjustAccentForContrast(FrameColor, dark);
+
+            Color fillColor;
+            Color borderColor;
+            float borderWidth;
+            Color dotColor;
+            bool drawDotRim;
+            Color textColor;
+            Color checkColor;
+            bool showCheck = Checked;
+
+            if (!Enabled)
             {
-                if (!entry.CheckBox.Visible)
-                    continue;
-                Bitmap bmp = entry.CheckBox.Enabled ? entry.ActiveSwatch : entry.DimmedSwatch;
-                Rectangle rect = SwatchBounds(entry);
-                e.Graphics.DrawImageUnscaled(bmp, rect.X, rect.Y);
+                fillColor = Checked ? Blend(canvas, FrameColor, dark ? 0.06f : 0.05f) : canvas;
+                borderColor = dark ? Color.FromArgb(50, 50, 56) : Color.FromArgb(228, 230, 235);
+                borderWidth = 1f * scale;
+                dotColor = Color.FromArgb(dark ? 95 : 105, FrameColor);
+                drawDotRim = false;
+                textColor = dark ? Color.FromArgb(112, 114, 122) : Color.FromArgb(165, 170, 178);
+                checkColor = textColor;
             }
+            else if (Checked)
+            {
+                float tintAlpha = dark
+                    ? (_pressed ? 0.28f : _hovered ? 0.24f : 0.17f)
+                    : (_pressed ? 0.21f : _hovered ? 0.17f : 0.11f);
+                fillColor = Blend(canvas, accent, tintAlpha);
+                borderColor = Blend(canvas, accent, _hovered ? 0.92f : 0.74f);
+                borderWidth = 1.25f * scale;
+                dotColor = FrameColor;
+                drawDotRim = true;
+                textColor = SystemColors.ControlText;
+                checkColor = accent;
+            }
+            else
+            {
+                fillColor = _pressed
+                    ? (dark ? Color.FromArgb(52, 52, 59) : Color.FromArgb(232, 236, 242))
+                    : _hovered
+                        ? (dark ? Color.FromArgb(44, 44, 50) : Color.FromArgb(241, 243, 247))
+                        : canvas;
+                borderColor = _hovered
+                    ? (dark ? Color.FromArgb(98, 98, 110) : Color.FromArgb(168, 175, 186))
+                    : (dark ? Color.FromArgb(64, 64, 72) : Color.FromArgb(210, 214, 222));
+                borderWidth = 1f * scale;
+                dotColor = Color.FromArgb(_hovered ? 235 : 195, FrameColor);
+                drawDotRim = true;
+                textColor = _hovered
+                    ? SystemColors.ControlText
+                    : (dark ? Color.FromArgb(172, 174, 182) : Color.FromArgb(92, 98, 108));
+                checkColor = accent;
+            }
+
+            using (GraphicsPath pillPath = RoundedRect(pillRect, radius))
+            {
+                if (fillColor != canvas)
+                {
+                    using var fillBrush = new SolidBrush(fillColor);
+                    g.FillPath(fillBrush, pillPath);
+                }
+
+                using var borderPen = new Pen(borderColor, borderWidth);
+                g.DrawPath(borderPen, pillPath);
+            }
+
+            if (Enabled && Focused && ShowFocusCues)
+            {
+                float focusInset = 2.5f * scale;
+                RectangleF focusRect = new(
+                    focusInset,
+                    focusInset,
+                    Math.Max(2f, Width - focusInset * 2f),
+                    Math.Max(2f, Height - focusInset * 2f));
+                Color focusColor = dark ? Color.FromArgb(96, 165, 250) : Color.FromArgb(37, 99, 235);
+                using GraphicsPath focusPath = RoundedRect(focusRect, Math.Max(2f, radius - 1.5f * scale));
+                using var focusPen = new Pen(focusColor, 1.25f * scale);
+                g.DrawPath(focusPen, focusPath);
+            }
+
+            // Left circular color indicator dot (distinct from checkbox squares)
+            float padLeft = 10f * scale;
+            float dotSize = 8f * scale;
+            float dotY = (Height - dotSize) / 2f;
+            RectangleF dotRect = new(padLeft, dotY, dotSize, dotSize);
+            using (var dotBrush = new SolidBrush(dotColor))
+            {
+                g.FillEllipse(dotBrush, dotRect);
+            }
+            if (drawDotRim)
+            {
+                using var rimPen = new Pen(Color.FromArgb(dark ? 60 : 45, dark ? Color.White : Color.Black), Math.Max(1f, 0.9f * scale));
+                g.DrawEllipse(rimPen, dotRect);
+            }
+
+            // Right checkmark when checked (space always reserved so label never jumps)
+            float padRight = 10f * scale;
+            float checkWidth = 10f * scale;
+            float checkLeft = Width - padRight - checkWidth;
+            if (showCheck)
+            {
+                float cy = Height / 2f;
+                PointF[] checkPts =
+                {
+                    new(checkLeft + 0.5f * scale, cy + 0.2f * scale),
+                    new(checkLeft + 3.7f * scale, cy + 3.4f * scale),
+                    new(checkLeft + 9.5f * scale, cy - 3.2f * scale),
+                };
+                using var checkPen = new Pen(checkColor, Math.Max(1.5f, 1.65f * scale))
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round,
+                };
+                g.DrawLines(checkPen, checkPts);
+            }
+
+            // Label text between dot and checkmark
+            int textLeft = (int)Math.Round(padLeft + dotSize + 7f * scale);
+            int textRight = (int)Math.Round(checkLeft - 6f * scale);
+            Rectangle textRect = new(textLeft, 0, Math.Max(4, textRight - textLeft), Height);
+            TextRenderer.DrawText(
+                g,
+                Text,
+                Font,
+                textRect,
+                textColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
 
-        protected override void OnMouseMove(MouseEventArgs e)
+        private static Color AdjustAccentForContrast(Color c, bool dark)
         {
-            base.OnMouseMove(e);
-            bool overEnabledSwatch = false;
-            foreach (SwatchEntry entry in _entries)
-            {
-                if (entry.CheckBox.Enabled && SwatchBounds(entry).Contains(e.Location))
-                {
-                    overEnabledSwatch = true;
-                    break;
-                }
-            }
-            Cursor = overEnabledSwatch ? Cursors.Hand : Cursors.Default;
+            float lum = (0.299f * c.R + 0.587f * c.G + 0.114f * c.B) / 255f;
+            if (dark && lum < 0.48f)
+                return Blend(c, Color.White, 0.32f);
+            if (!dark && lum > 0.58f)
+                return Blend(c, Color.Black, 0.28f);
+            return c;
         }
 
-        protected override void OnMouseClick(MouseEventArgs e)
+        private static Color Blend(Color background, Color foreground, float alpha)
         {
-            base.OnMouseClick(e);
-            if (e.Button != MouseButtons.Left)
-                return;
-            foreach (SwatchEntry entry in _entries)
-            {
-                if (entry.CheckBox.Enabled && SwatchBounds(entry).Contains(e.Location))
-                {
-                    entry.CheckBox.Checked = !entry.CheckBox.Checked;
-                    return;
-                }
-            }
+            float inv = 1f - alpha;
+            int r = Math.Clamp((int)Math.Round(background.R * inv + foreground.R * alpha), 0, 255);
+            int g = Math.Clamp((int)Math.Round(background.G * inv + foreground.G * alpha), 0, 255);
+            int b = Math.Clamp((int)Math.Round(background.B * inv + foreground.B * alpha), 0, 255);
+            return Color.FromArgb(255, r, g, b);
         }
     }
 
@@ -397,7 +613,6 @@ internal sealed class SettingsForm : Form
     private readonly Action<SettingsDialogResult> _onApply;
     private readonly Func<SettingsStorageMode, string?, string> _previewConfigRoot;
     private readonly List<RowControls> _providerRows = new();
-    private readonly List<Bitmap> _swatches = new();
     private readonly List<NavEntry> _navEntries = new();
     private readonly List<Label> _mutedLabels = new();
     private readonly List<Panel> _dividers = new();
@@ -422,7 +637,7 @@ internal sealed class SettingsForm : Form
     private readonly ComboBox _languageCombo;
 
     // Providers page controls
-    private readonly SwatchGridPanel _providersGrid;
+    private readonly BufferedTableLayoutPanel _providersGrid;
     private readonly Button _hideAllIconsButton;
     private readonly Button _showAllIconsButton;
 
@@ -624,12 +839,15 @@ internal sealed class SettingsForm : Form
         SelectPage(initialPage ?? GeneralPageId);
 
         // Size once to comfortably fit the largest page so switching categories
-        // never makes the dialog resize or jump.
+        // never makes the dialog resize or jump. Measure each page's inner
+        // auto-sized TableLayoutPanel directly because the page host itself has
+        // AutoSize = false (Dock = Fill).
         int maxContentWidth = Sc(490);
         int maxContentHeight = Sc(350);
         foreach (NavEntry entry in _navEntries)
         {
-            Size pref = entry.Page.GetPreferredSize(new Size(maxContentWidth, 0));
+            Control measureTarget = entry.Page.Controls.Count > 0 ? entry.Page.Controls[0] : entry.Page;
+            Size pref = measureTarget.GetPreferredSize(Size.Empty);
             maxContentWidth = Math.Max(maxContentWidth, pref.Width);
             maxContentHeight = Math.Max(maxContentHeight, pref.Height);
         }
@@ -941,7 +1159,7 @@ internal sealed class SettingsForm : Form
         return (page, runAtStartup, enableNotifications, showTaskbarWidget, autoUpdate, disableMirror, pollCombo, themeCombo, languageCombo);
     }
 
-    private (Panel Page, SwatchGridPanel Grid, Button HideAll, Button ShowAll) BuildProvidersPage(IReadOnlyList<ProviderRowConfig> rows)
+    private (Panel Page, BufferedTableLayoutPanel Grid, Button HideAll, Button ShowAll) BuildProvidersPage(IReadOnlyList<ProviderRowConfig> rows)
     {
         var page = CreatePageHost("Page_providers");
         var layout = new TableLayoutPanel
@@ -957,12 +1175,12 @@ internal sealed class SettingsForm : Form
 
         AddPageHeader(layout, 0, Strings.DisplaySettings_Title, Strings.DisplaySettings_Description);
 
-        var grid = new SwatchGridPanel
+        var grid = new BufferedTableLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 5,
-            Margin = new Padding(0, 0, 0, Sc(14)),
+            Margin = new Padding(0, 0, 0, Sc(12)),
             Padding = new Padding(0),
         };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); // MoveUp
@@ -991,25 +1209,32 @@ internal sealed class SettingsForm : Form
         grid.Controls.Add(iconsHeader, 3, 0);
         grid.SetColumnSpan(iconsHeader, 2);
 
-        Panel headerDivider = CreateHorizontalDivider(new Padding(0, 0, 0, Sc(8)));
+        Panel headerDivider = CreateHorizontalDivider(new Padding(0, 0, 0, Sc(10)));
         grid.Controls.Add(headerDivider, 0, 1);
         grid.SetColumnSpan(headerDivider, 5);
 
         int arrowSize = Sc(20);
-        int swatchPx = Math.Max(14, Sc(16));
-        int swatchGap = Sc(5);
+        int subRowGap = Sc(5);
+        int providerRowGap = Sc(10);
+        int colGap = Sc(8);
+        var allChips = new List<IconToggleChip>();
+        int uniformChipWidth = Sc(130);
+        int uniformChipHeight = Sc(26);
+
         int rowIndex = 2;
         for (int rIdx = 0; rIdx < rows.Count; rIdx++)
         {
             ProviderRowConfig row = rows[rIdx];
             string providerId = row.ProviderId;
+            int subRows = Math.Max(1, (row.Icons.Count + 1) / 2);
+            int firstSubRowBottom = subRows > 1 ? subRowGap : providerRowGap;
 
             var moveUp = new ArrowButtonControl(isUp: true)
             {
                 Name = $"MoveUp_{providerId}",
                 Size = new Size(arrowSize, arrowSize),
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, Sc(3), Sc(2), Sc(5)),
+                Margin = new Padding(0, 0, Sc(2), firstSubRowBottom),
                 Enabled = rIdx > 0,
             };
             var moveDown = new ArrowButtonControl(isUp: false)
@@ -1017,7 +1242,7 @@ internal sealed class SettingsForm : Form
                 Name = $"MoveDown_{providerId}",
                 Size = new Size(arrowSize, arrowSize),
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, Sc(3), Sc(8), Sc(5)),
+                Margin = new Padding(0, 0, Sc(8), firstSubRowBottom),
                 Enabled = rIdx < rows.Count - 1,
             };
             moveUp.Click += (_, _) => MoveProvider(providerId, -1);
@@ -1031,7 +1256,7 @@ internal sealed class SettingsForm : Form
                 UseMnemonic = false,
                 AutoSize = true,
                 Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, Sc(4), Sc(18), Sc(6)),
+                Margin = new Padding(0, 0, Sc(18), firstSubRowBottom),
             };
             grid.Controls.Add(moveUp, 0, rowIndex);
             grid.Controls.Add(moveDown, 1, rowIndex);
@@ -1039,7 +1264,6 @@ internal sealed class SettingsForm : Form
 
             var iconControls = new List<IconControl>(row.Icons.Count);
 
-            int subRows = Math.Max(1, (row.Icons.Count + 1) / 2);
             for (int i = 0; i < row.Icons.Count; i++)
             {
                 IconOption option = row.Icons[i];
@@ -1047,38 +1271,28 @@ internal sealed class SettingsForm : Form
                 int subRow = rowIndex + (i / 2);
                 bool isLastSubRow = (i / 2) == subRows - 1;
                 Padding cellMargin = new(
-                    swatchPx + swatchGap,
-                    Sc(4),
-                    (i % 2) == 0 ? Sc(16) : 0,
-                    isLastSubRow ? Sc(8) : Sc(4));
+                    0,
+                    0,
+                    (i % 2) == 0 ? colGap : 0,
+                    isLastSubRow ? providerRowGap : subRowGap);
 
-                Bitmap activeSwatch = RenderSwatch(option.FrameColor, swatchPx, dimmed: false);
-                Bitmap dimmedSwatch = RenderSwatch(option.FrameColor, swatchPx, dimmed: true);
-                _swatches.Add(activeSwatch);
-                _swatches.Add(dimmedSwatch);
-
-                var box = new CheckBox
+                var chip = new IconToggleChip(option.FrameColor)
                 {
                     Name = $"Icon_{providerId}_{option.Id}",
                     Text = option.Label,
                     Checked = option.Checked,
                     Enabled = row.Enabled,
-                    UseMnemonic = false,
-                    AutoSize = true,
                     Anchor = AnchorStyles.Left,
                     Margin = cellMargin,
                 };
 
-                grid.Controls.Add(box, col, subRow);
-                grid.AddSwatch(new SwatchEntry
-                {
-                    CheckBox = box,
-                    ActiveSwatch = activeSwatch,
-                    DimmedSwatch = dimmedSwatch,
-                    SwatchPx = swatchPx,
-                    GapPx = swatchGap,
-                });
-                iconControls.Add(new IconControl(option.Id, box));
+                Size pref = chip.MeasurePreferredSize(Font, DeviceDpi);
+                uniformChipWidth = Math.Max(uniformChipWidth, pref.Width);
+                uniformChipHeight = Math.Max(uniformChipHeight, pref.Height);
+                allChips.Add(chip);
+
+                grid.Controls.Add(chip, col, subRow);
+                iconControls.Add(new IconControl(option.Id, chip));
             }
 
             enableBox.CheckedChanged += (_, _) =>
@@ -1086,11 +1300,19 @@ internal sealed class SettingsForm : Form
                 bool enabled = enableBox.Checked;
                 foreach (IconControl icon in iconControls)
                     icon.Box.Enabled = enabled;
-                grid.Invalidate();
             };
 
             _providerRows.Add(new RowControls(providerId, enableBox, moveUp, moveDown, iconControls));
             rowIndex += subRows;
+        }
+
+        // Apply uniform chip dimensions across both icon columns so the 2-column
+        // grid aligns crisply across all provider rows.
+        Size uniformChipSize = new(uniformChipWidth, uniformChipHeight);
+        foreach (IconToggleChip chip in allChips)
+        {
+            chip.Size = uniformChipSize;
+            chip.MinimumSize = uniformChipSize;
         }
 
         layout.Controls.Add(grid, 0, 2);
@@ -1665,29 +1887,6 @@ internal sealed class SettingsForm : Form
 
     private int Sc(int dip) => (int)Math.Round(dip * (DeviceDpi / 96f));
 
-    private static Bitmap RenderSwatch(Color frameColor, int size, bool dimmed)
-    {
-        var bmp = new Bitmap(size, size);
-        using Graphics g = Graphics.FromImage(bmp);
-        g.Clear(Color.Transparent);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-
-        int alpha = dimmed ? 95 : 255;
-        float thickness = Math.Max(2f, size * 0.14f);
-        float inset = thickness / 2f + 1f;
-        float w = size - inset * 2f;
-        float radius = Math.Max(2f, w * 0.22f);
-
-        using GraphicsPath fillPath = RoundedRect(new RectangleF(inset, inset, w, w), radius);
-        using var fillBrush = new SolidBrush(Color.FromArgb(dimmed ? 90 : 255, 0, 0, 0));
-        g.FillPath(fillBrush, fillPath);
-
-        using var pen = new Pen(Color.FromArgb(alpha, frameColor), thickness) { LineJoin = LineJoin.Round };
-        g.DrawPath(pen, fillPath);
-        return bmp;
-    }
-
     private static GraphicsPath RoundedRect(RectangleF r, float radius)
     {
         float d = radius * 2f;
@@ -1708,9 +1907,6 @@ internal sealed class SettingsForm : Form
             _subHeaderFont.Dispose();
             _navFont.Dispose();
             _navActiveFont.Dispose();
-            foreach (Bitmap bmp in _swatches)
-                bmp.Dispose();
-            _swatches.Clear();
         }
         base.Dispose(disposing);
     }
