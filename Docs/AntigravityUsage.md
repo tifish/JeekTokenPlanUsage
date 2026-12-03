@@ -4,20 +4,30 @@
 
 ## 数据来源
 
-### 1. 无头 JSON 模式（主路径）
+### 1. `agy usage` 子命令（主路径）
 
-直接调用 Antigravity CLI 的无头打印与 JSON 输出模式：
+优先调用 Antigravity CLI 的专用配额查询子命令与 JSON 输出：
+
+```text
+agy usage --json
+```
+
+- 异步逐行监听 `stderr`：若检测到登录提示（如 `Please sign in to view account usage` / `Authentication required` / `accounts.google.com/o/oauth2`），立即终止子进程并返回 `UsageErrorKind.Auth`，不阻塞等待也不回退
+- 解析 JSON 输出：优先读取 `command.data.groups[].buckets[]`（同时兼容 `data.groups[].buckets[]` / `groups[]` / `buckets[]`，提取精确 `remaining_fraction`、`window`、`reset_time`，并将未触达配额的哨兵时间 `1970-01-01T00:00:00Z` 视为无重置倒计时）；若未命中结构化字段再回退解析 `response` 文本
+
+### 2. 无头打印模式回退（旧版 CLI 兼容）
+
+当 `agy usage --json` 因非认证错误失败（例如旧版本 CLI 尚未提供 `usage` 子命令）时，自动回退到无头打印与 JSON 输出模式：
 
 ```text
 agy -p /usage --output-format json
 ```
 
-- 异步逐行监听 `stderr`：若检测到交互登录提示（如 `Authentication required` / `accounts.google.com/o/oauth2`），立即终止子进程并返回 `UsageErrorKind.Auth`，不阻塞等待 OAuth 超时
-- 解析 JSON 输出：优先读取 `command.data.groups[].buckets[]`（同时兼容 `data.groups[].buckets[]` / `groups[]` / `buckets[]`，提取精确 `remaining_fraction`、`window`、`reset_time`，并将未触达配额的哨兵时间 `1970-01-01T00:00:00Z` 视为无重置倒计时）；若未命中结构化字段再回退解析 `response` 文本
+复用同一套流式认证检测与 JSON 解析逻辑。
 
-### 2. ConPTY 交互回退（兜底）
+### 3. ConPTY 交互回退（兜底）
 
-仅当无头 JSON 模式因非认证错误失败（例如旧版本 CLI 行为差异）时，自动回退到隐藏 Windows ConPTY（[ConPtySession.cs](../JeekTokenPlanUsage/ConPtySession.cs)，`140 x 80`）启动 `agy` 并发送 `/usage\r`，通过 `VtScreenBuffer` 还原并解析 `Models & Quota` 面板（超长时自动 `PgDn` 合并）。
+仅当上述两种 JSON 模式均因非认证错误失败时，自动回退到隐藏 Windows ConPTY（[ConPtySession.cs](../JeekTokenPlanUsage/ConPtySession.cs)，`140 x 80`）启动 `agy` 并发送 `/usage\r`，通过 `VtScreenBuffer` 还原并解析 `Models & Quota` 面板（超长时自动 `PgDn` 合并）。
 
 ## 解析与窗口映射
 

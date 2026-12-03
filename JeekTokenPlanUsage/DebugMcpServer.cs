@@ -164,7 +164,7 @@ internal static class DebugMcpServer
             && cursorSnap.FiveHour.WindowDurationMinutes is > 40000
             && cursorSnap.Windows?.Count == 2;
 
-        // 4. Antigravity headless JSON (`agy -p /usage --output-format json`) + ConPTY VT fallback
+        // 4. Antigravity JSON (`agy usage --json` / `-p /usage --output-format json`) + ConPTY VT fallback
         const string agyHeadlessJson = """
         {
           "conversation_id": "",
@@ -239,6 +239,8 @@ internal static class DebugMcpServer
         UsageSnapshot agySnap = AntigravityUsageProvider.ParseUsageScreen(vt.GetText(), now);
         UsageSnapshot agyAuth = AntigravityUsageProvider.ParsePrintJsonResponse(
             "Authentication required. Please visit the URL to log in:\nhttps://accounts.google.com/o/oauth2/auth", now);
+        UsageSnapshot agyUsageAuth = AntigravityUsageProvider.ParsePrintJsonResponse(
+            "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.", now);
         bool agyOk = agyJsonOk
             && agyTextJsonOk
             && agySnap.Error is null
@@ -247,7 +249,8 @@ internal static class DebugMcpServer
             && agySnap.FiveHour.ResetsAt == now.AddHours(1).AddMinutes(30)
             && agySnap.Weekly is { Utilization: 37.5, WindowDurationMinutes: 10080 }
             && agySnap.Weekly.ResetsAt == now.AddDays(3).AddHours(4)
-            && agyAuth.ErrorKind == UsageErrorKind.Auth;
+            && agyAuth.ErrorKind == UsageErrorKind.Auth
+            && agyUsageAuth.ErrorKind == UsageErrorKind.Auth;
 
         // 5. Grok CLI `grok agent stdio` `_x.ai/billing` JSON-RPC
         const string grokJson = """
@@ -350,8 +353,14 @@ internal static class DebugMcpServer
             && cIdx >= 0 && cIdx + 1 < codexArgs.Count
             && codexArgs[cIdx + 1] == "features.plugins=false";
 
+        ProcessStartInfo agyUsagePsi = AntigravityUsageProvider.CreateUsageStartInfo("agy.exe");
+        var agyUsageArgs = agyUsagePsi.ArgumentList.ToList();
         ProcessStartInfo agyPsi = AntigravityUsageProvider.CreateHeadlessStartInfo("agy.exe");
-        bool agyOk = IsHiddenNeutral(agyPsi, neutralDir);
+        var agyHeadlessArgs = agyPsi.ArgumentList.ToList();
+        bool agyOk = IsHiddenNeutral(agyUsagePsi, neutralDir)
+            && agyUsageArgs.SequenceEqual(new[] { "usage", "--json" })
+            && IsHiddenNeutral(agyPsi, neutralDir)
+            && agyHeadlessArgs.SequenceEqual(new[] { "-p", "/usage", "--output-format", "json" });
 
         ProcessStartInfo grokPsi = GrokUsageProvider.CreateStartInfo("grok.exe");
         bool grokOk = IsHiddenNeutral(grokPsi, neutralDir);

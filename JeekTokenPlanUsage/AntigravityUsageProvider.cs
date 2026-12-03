@@ -8,11 +8,12 @@ using JeekTokenPlanUsage.Resources;
 namespace JeekTokenPlanUsage;
 
 /// Reads Google Antigravity (`agy`) quota via the CLI.
-/// Primary path runs headless `agy -p /usage --output-format json` (with streaming
+/// Primary path runs the dedicated `agy usage --json` subcommand (with streaming
 /// stderr auth detection so unauthenticated sessions fail fast without blocking).
 /// Parses structured JSON quota payloads or formatted text inside `response`,
-/// and falls back to ConPTY interactive `/usage` only if headless print mode
-/// fails with a non-auth error (e.g. older CLI builds).
+/// falling back to headless `agy -p /usage --output-format json` and then
+/// ConPTY interactive `/usage` only if earlier paths fail with a non-auth error
+/// (e.g. older CLI builds).
 public sealed partial class AntigravityUsageProvider : IUsageProvider
 {
     private const int FiveHourDurationMinutes = 5 * 60;
@@ -56,8 +57,23 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
             return UsageSnapshot.FromError(Strings.Antigravity_CliNotFound);
         }
 
-        // 1. Primary path: headless `agy -p /usage --output-format json`.
-        UsageSnapshot? headless = await ProbeHeadlessJsonAsync(agyPath, ct);
+        // 1. Primary path: dedicated `agy usage --json` subcommand.
+        UsageSnapshot? usageCmd = await ProbeJsonCommandAsync(
+            CreateUsageStartInfo(agyPath),
+            $"{Path.GetFileName(agyPath)} usage --json",
+            ct);
+        if (usageCmd is not null)
+        {
+            if (usageCmd.Error is null || usageCmd.ErrorKind == UsageErrorKind.Auth)
+                return usageCmd;
+            Log.Warn($"Antigravity `agy usage --json` probe returned error ({usageCmd.Error}); falling back to `-p /usage`");
+        }
+
+        // 2. Fallback path: headless print mode `agy -p /usage --output-format json` (older CLI builds).
+        UsageSnapshot? headless = await ProbeJsonCommandAsync(
+            CreateHeadlessStartInfo(agyPath),
+            $"{Path.GetFileName(agyPath)} -p /usage --output-format json",
+            ct);
         if (headless is not null)
         {
             if (headless.Error is null || headless.ErrorKind == UsageErrorKind.Auth)
@@ -65,9 +81,16 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
             Log.Warn($"Antigravity headless JSON probe returned error ({headless.Error}); falling back to ConPTY /usage");
         }
 
-        // 2. Fallback path: interactive ConPTY `/usage`.
+        // 3. Final fallback path: interactive ConPTY `/usage`.
         return await Task.Run(() => ProbeViaConPty(agyPath, ct), ct);
     }
+
+    internal static ProcessStartInfo CreateUsageStartInfo(string agyPath) =>
+        CliProcessHelper.CreateStartInfo(
+            agyPath,
+            new[] { "usage", "--json" },
+            ProxyProbeUri,
+            removeAntigravityEnv: true);
 
     internal static ProcessStartInfo CreateHeadlessStartInfo(string agyPath) =>
         CliProcessHelper.CreateStartInfo(
@@ -76,10 +99,12 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
             ProxyProbeUri,
             removeAntigravityEnv: true);
 
-    private static async Task<UsageSnapshot?> ProbeHeadlessJsonAsync(string agyPath, CancellationToken ct)
+    private static async Task<UsageSnapshot?> ProbeJsonCommandAsync(
+        ProcessStartInfo psi,
+        string commandDescription,
+        CancellationToken ct)
     {
-        Log.Info($"Antigravity usage probe via headless JSON: {Path.GetFileName(agyPath)} -p /usage --output-format json");
-        ProcessStartInfo psi = CreateHeadlessStartInfo(agyPath);
+        Log.Info($"Antigravity usage probe via JSON CLI: {commandDescription}");
 
         using var process = new Process { StartInfo = psi };
         try
@@ -89,7 +114,7 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
         }
         catch (Exception ex)
         {
-            Log.Warn($"Antigravity headless start failed: {ex.Message}");
+            Log.Warn($"Antigravity CLI start failed ({commandDescription}): {ex.Message}");
             return UsageSnapshot.FromError(string.Format(Strings.Cli_StartFailedFormat, "agy", ex.Message));
         }
 
@@ -151,12 +176,12 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
 
             UsageSnapshot snap = ParsePrintJsonResponse(stdout);
             if (snap.Error is null)
-                Log.Info($"Antigravity headless JSON usage refreshed: windows={snap.Windows?.Count ?? 0}");
+                Log.Info($"Antigravity JSON CLI usage refreshed ({commandDescription}): windows={snap.Windows?.Count ?? 0}");
             return snap;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            Log.Warn("Antigravity headless JSON probe timed out");
+            Log.Warn($"Antigravity JSON CLI probe timed out ({commandDescription})");
             return UsageSnapshot.FromError(string.Format(Strings.Cli_TimeoutFormat, "agy"));
         }
         finally
@@ -165,7 +190,7 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
         }
     }
 
-    /// Parses the JSON emitted by `agy -p /usage --output-format json`.
+    /// Parses the JSON emitted by `agy usage --json` or `agy -p /usage --output-format json`.
     /// Supports structured `data.groups[].buckets[]` / `groups[]` / `buckets[]`
     /// schemas as well as formatted `/usage` text embedded in `response`.
     internal static UsageSnapshot ParsePrintJsonResponse(string rawOutput, DateTimeOffset? nowOverride = null)
