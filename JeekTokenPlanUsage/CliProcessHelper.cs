@@ -119,7 +119,12 @@ internal static class CliProcessHelper
             psi.Environment.Remove("CLAUDE_CODE_ENTRYPOINT");
         }
         if (removeAntigravityEnv)
+        {
             RemoveAntigravityHostEnvironment(psi.Environment);
+            // Prevent background quota polls from spawning `agy --bg-updater` -> `agy --version`,
+            // which opens a visible Windows Terminal window on Windows 11.
+            psi.Environment["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
+        }
 
         return psi;
     }
@@ -170,7 +175,10 @@ internal static class CliProcessHelper
             env.Remove("CLAUDE_CODE_ENTRYPOINT");
         }
         if (removeAntigravityEnv)
+        {
             RemoveAntigravityHostEnvironment(env);
+            env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
+        }
 
         return env;
     }

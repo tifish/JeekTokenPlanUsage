@@ -500,14 +500,17 @@ public sealed partial class AntigravityUsageProvider : IUsageProvider
         return start >= 0 && end > start ? raw[start..(end + 1)] : raw;
     }
 
+    internal static Dictionary<string, string> BuildConPtyEnvironment() =>
+        CliProcessHelper.BuildChildEnvironment(
+            ProxyProbeUri,
+            removeAntigravityEnv: true);
+
     private static UsageSnapshot ProbeViaConPty(string agyPath, CancellationToken ct)
     {
         Log.Info($"Antigravity usage probe via ConPTY fallback: {Path.GetFileName(agyPath)} /usage");
         try
         {
-            Dictionary<string, string> env = CliProcessHelper.BuildChildEnvironment(
-                ProxyProbeUri,
-                removeAntigravityEnv: true);
+            Dictionary<string, string> env = BuildConPtyEnvironment();
             using var session = ConPtySession.Start(
                 $"\"{agyPath}\"",
                 workingDirectory: CliProcessHelper.GetNeutralWorkingDirectory(),

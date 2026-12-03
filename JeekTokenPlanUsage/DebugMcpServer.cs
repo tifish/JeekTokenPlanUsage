@@ -357,10 +357,19 @@ internal static class DebugMcpServer
         var agyUsageArgs = agyUsagePsi.ArgumentList.ToList();
         ProcessStartInfo agyPsi = AntigravityUsageProvider.CreateHeadlessStartInfo("agy.exe");
         var agyHeadlessArgs = agyPsi.ArgumentList.ToList();
+        Dictionary<string, string> agyConPtyEnv = AntigravityUsageProvider.BuildConPtyEnvironment();
+        bool agyAutoUpdateDisabled =
+            agyUsagePsi.Environment.TryGetValue("AGY_CLI_DISABLE_AUTO_UPDATE", out string? usageDisableAutoUpdate)
+            && string.Equals(usageDisableAutoUpdate, "true", StringComparison.OrdinalIgnoreCase)
+            && agyPsi.Environment.TryGetValue("AGY_CLI_DISABLE_AUTO_UPDATE", out string? headlessDisableAutoUpdate)
+            && string.Equals(headlessDisableAutoUpdate, "true", StringComparison.OrdinalIgnoreCase)
+            && agyConPtyEnv.TryGetValue("AGY_CLI_DISABLE_AUTO_UPDATE", out string? conPtyDisableAutoUpdate)
+            && string.Equals(conPtyDisableAutoUpdate, "true", StringComparison.OrdinalIgnoreCase);
         bool agyOk = IsHiddenNeutral(agyUsagePsi, neutralDir)
             && agyUsageArgs.SequenceEqual(new[] { "usage", "--json" })
             && IsHiddenNeutral(agyPsi, neutralDir)
-            && agyHeadlessArgs.SequenceEqual(new[] { "-p", "/usage", "--output-format", "json" });
+            && agyHeadlessArgs.SequenceEqual(new[] { "-p", "/usage", "--output-format", "json" })
+            && agyAutoUpdateDisabled;
 
         ProcessStartInfo grokPsi = GrokUsageProvider.CreateStartInfo("grok.exe");
         bool grokOk = IsHiddenNeutral(grokPsi, neutralDir);
@@ -386,6 +395,7 @@ internal static class DebugMcpServer
             ["claudeOk"] = claudeOk,
             ["codexOk"] = codexOk,
             ["antigravityOk"] = agyOk,
+            ["antigravityAutoUpdateDisabled"] = agyAutoUpdateDisabled,
             ["grokOk"] = grokOk,
             ["fullscreenClassifyOk"] = fullscreenClassifyOk,
             ["liveQunsAvailable"] = qunsOk,

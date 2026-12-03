@@ -38,6 +38,6 @@ agy -p /usage --output-format json
 
 ## 认证与轮询
 
-- 代理设置通过环境变量传递给 `agy` 子进程
+- 代理设置通过环境变量传递给 `agy` 子进程，并强制注入 `AGY_CLI_DISABLE_AUTO_UPDATE=true` 禁止后台轮询拉起 `agy --bg-updater`（避免触发 `agy --version` 在默认终端为 Windows Terminal 时闪现命令行窗口）
 - 认证暂停期间监听 `~/.gemini/antigravity-cli` 与 `~/.gemini/antigravity` 目录签名变化，登录后自动恢复轮询
 - 错误时采用指数退避（封顶 1 小时），支持空闲/锁屏/全屏应用暂停与手动立即刷新
