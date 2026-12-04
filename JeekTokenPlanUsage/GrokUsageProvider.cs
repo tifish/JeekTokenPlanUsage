@@ -4,11 +4,14 @@ using JeekTokenPlanUsage.Resources;
 
 namespace JeekTokenPlanUsage;
 
-/// Reads Grok (SuperGrok / Grok Build) usage via the Grok CLI ACP stdio server
-/// (`grok agent stdio` -> JSON-RPC `initialize` -> `_x.ai/billing`), avoiding
-/// direct HTTP calls and manual auth.json token management.
+/// Reads Grok (SuperGrok / Grok Build) usage via the Grok CLI.
+/// Primary path runs `grok usage --json` (Grok CLI 2.x unified builds).
+/// Falls back to the legacy ACP stdio server (`grok agent stdio` ->
+/// `initialize` -> `_x.ai/billing`) only when `usage --json` is unsupported.
 public sealed class GrokUsageProvider : IUsageProvider
 {
+    private const int FiveHourDurationMinutes = 5 * 60;
+    private const int DailyDurationMinutes = 24 * 60;
     private const int WeeklyDurationMinutes = 7 * 24 * 60;
     private const int MonthlyDurationMinutes = 30 * 24 * 60;
     private const int ProbeTimeoutSeconds = 25;
@@ -41,6 +44,12 @@ public sealed class GrokUsageProvider : IUsageProvider
 
     public string Name => "Grok";
 
+    internal static ProcessStartInfo CreateUsageStartInfo(string grokPath) =>
+        CliProcessHelper.CreateStartInfo(
+            grokPath,
+            new[] { "usage", "--json" },
+            ProxyProbeUri);
+
     internal static ProcessStartInfo CreateStartInfo(string grokPath) =>
         CliProcessHelper.CreateStartInfo(
             grokPath,
@@ -56,6 +65,82 @@ public sealed class GrokUsageProvider : IUsageProvider
             return UsageSnapshot.FromError(Strings.Grok_CliNotFound);
         }
 
+        // 1. Primary path: `grok usage --json` (Grok CLI 2.x).
+        (UsageSnapshot usageSnap, bool tryLegacyFallback) = await ProbeUsageJsonAsync(grokPath, ct);
+        if (!tryLegacyFallback)
+            return usageSnap;
+
+        // 2. Fallback path: legacy `grok agent stdio` (`_x.ai/billing`) for older CLI builds.
+        Log.Warn($"Grok `usage --json` unavailable ({usageSnap.Error}); falling back to `agent stdio`");
+        UsageSnapshot legacySnap = await ProbeViaAgentStdioAsync(grokPath, ct);
+        if (legacySnap.Error is null || legacySnap.ErrorKind == UsageErrorKind.Auth)
+            return legacySnap;
+
+        // If legacy stdio also says "Method not found", prefer the primary error.
+        if (legacySnap.Error.Contains("Method not found", StringComparison.OrdinalIgnoreCase))
+            return usageSnap;
+        return legacySnap;
+    }
+
+    private static async Task<(UsageSnapshot Snapshot, bool TryLegacyFallback)> ProbeUsageJsonAsync(
+        string grokPath,
+        CancellationToken ct)
+    {
+        Log.Info($"Grok usage probe via CLI: {Path.GetFileName(grokPath)} usage --json");
+        ProcessStartInfo psi = CreateUsageStartInfo(grokPath);
+        CliProcessHelper.CliCommandResult result = await CliProcessHelper.RunAsync(
+            psi,
+            TimeSpan.FromSeconds(ProbeTimeoutSeconds),
+            ct);
+
+        if (result.TimedOut)
+        {
+            Log.Warn("Grok CLI `usage --json` probe timed out");
+            return (UsageSnapshot.FromError(string.Format(Strings.Cli_TimeoutFormat, "grok")), false);
+        }
+
+        if (result.Error is not null && result.ExitCode is null)
+        {
+            Log.Warn($"Grok CLI start failed: {result.Error}");
+            return (UsageSnapshot.FromError(string.Format(Strings.Cli_StartFailedFormat, "grok", result.Error)), false);
+        }
+
+        string combinedErrors = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr;
+        if (!string.IsNullOrWhiteSpace(result.Stdout))
+        {
+            UsageSnapshot parsed = ParseUsageJsonResponse(result.Stdout, out bool isJsonObject);
+            if (isJsonObject)
+            {
+                if (parsed.Error is null)
+                {
+                    double primary = parsed.FiveHour?.Utilization ?? -1;
+                    Log.Info($"Grok CLI usage refreshed: primary={primary:0.##}% windows={parsed.Windows?.Count ?? 0}");
+                }
+                else
+                {
+                    Log.Warn($"Grok CLI `usage --json` returned error: {parsed.Error}");
+                }
+                return (parsed, false);
+            }
+        }
+
+        string snippet = CliProcessHelper.TrimSnippet(combinedErrors, 120);
+        if (IsAuthText(snippet))
+            return (UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth), false);
+
+        bool unsupportedCommand = snippet.Contains("unrecognized", StringComparison.OrdinalIgnoreCase)
+            || snippet.Contains("unknown", StringComparison.OrdinalIgnoreCase)
+            || snippet.Contains("unexpected argument", StringComparison.OrdinalIgnoreCase)
+            || snippet.Contains("invalid subcommand", StringComparison.OrdinalIgnoreCase);
+
+        UsageSnapshot errorSnap = !string.IsNullOrEmpty(snippet)
+            ? UsageSnapshot.FromError(snippet)
+            : UsageSnapshot.FromError(string.Format(Strings.Cli_FailedFormat, "grok", result.ExitCode ?? -1));
+        return (errorSnap, unsupportedCommand);
+    }
+
+    private static async Task<UsageSnapshot> ProbeViaAgentStdioAsync(string grokPath, CancellationToken ct)
+    {
         Log.Info($"Grok usage probe via CLI stdio: {Path.GetFileName(grokPath)} agent stdio");
         ProcessStartInfo psi = CreateStartInfo(grokPath);
 
@@ -122,6 +207,125 @@ public sealed class GrokUsageProvider : IUsageProvider
             CliProcessHelper.TryKillProcessTree(process);
         }
     }
+
+    /// Parses the JSON output from `grok usage --json`.
+    /// Exposed internally for Debug MCP parser probes.
+    internal static UsageSnapshot ParseUsageJsonResponse(string output) =>
+        ParseUsageJsonResponse(output, out _);
+
+    private static UsageSnapshot ParseUsageJsonResponse(string output, out bool isJsonObject)
+    {
+        isJsonObject = false;
+        string? json = ExtractJsonObject(output);
+        if (json is null)
+            return UsageSnapshot.FromError(Strings.Grok_ResponseMissingConfig);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return UsageSnapshot.FromError(Strings.Grok_ResponseMissingConfig);
+
+            isJsonObject = true;
+            JsonElement root = doc.RootElement;
+
+            string? status = ReadString(root, "status");
+            if (!string.IsNullOrEmpty(status) && !status.Equals("ok", StringComparison.OrdinalIgnoreCase))
+            {
+                string? detail = ReadString(root, "error")
+                    ?? ReadString(root, "message")
+                    ?? ReadString(root, "reason")
+                    ?? ReadString(root, "partialFailure")
+                    ?? status;
+                if (IsAuthText(status) || IsAuthText(detail))
+                    return UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth);
+                return UsageSnapshot.FromError(CliProcessHelper.TrimSnippet(detail, 120));
+            }
+
+            if (!TryReadNumber(root, "usedPercent", out double usedPercent)
+                && !TryReadWrappedNumber(root, "usedPercent", out usedPercent))
+            {
+                string? failure = ReadString(root, "partialFailure")
+                    ?? ReadString(root, "error")
+                    ?? ReadString(root, "message");
+                if (!string.IsNullOrEmpty(failure))
+                {
+                    if (IsAuthText(failure))
+                        return UsageSnapshot.FromError(Strings.Grok_TokenInvalid, UsageErrorKind.Auth);
+                    return UsageSnapshot.FromError(CliProcessHelper.TrimSnippet(failure, 120));
+                }
+                return UsageSnapshot.FromError(Strings.Grok_ResponseMissingConfig);
+            }
+
+            string period = ReadString(root, "period") ?? "weekly";
+            (string windowId, string windowLabel, int durationMins, bool longDate) = ClassifyPeriod(period);
+            DateTimeOffset? resetsAt = ReadIsoDate(root, "resetsAt");
+            var primary = new UsageMetric(Math.Clamp(usedPercent, 0, 100), resetsAt, durationMins);
+
+            var windows = new List<UsageWindow>
+            {
+                new(windowId, windowLabel, primary, LongDate: longDate),
+            };
+
+            UsageMetric? payg = ParsePayAsYouGoWindow(root);
+            if (payg is not null)
+                windows.Add(new UsageWindow("pay_as_you_go", Strings.Window_MonthlySpend, payg, LongDate: true));
+
+            return new UsageSnapshot
+            {
+                FiveHour = primary,
+                Weekly = payg,
+                Windows = windows,
+            };
+        }
+        catch (JsonException ex)
+        {
+            return UsageSnapshot.FromError(string.Format(Strings.Error_ParseFormat, ex.Message));
+        }
+    }
+
+    private static (string Id, string Label, int DurationMinutes, bool LongDate) ClassifyPeriod(string period)
+    {
+        if (period.Contains("month", StringComparison.OrdinalIgnoreCase))
+            return ("monthly_period", Strings.Window_Monthly, MonthlyDurationMinutes, true);
+        if (period.Contains("5h", StringComparison.OrdinalIgnoreCase)
+            || period.Contains("five_hour", StringComparison.OrdinalIgnoreCase)
+            || period.Contains("session", StringComparison.OrdinalIgnoreCase))
+            return ("five_hour", Strings.Window_Session, FiveHourDurationMinutes, false);
+        if (period.Contains("day", StringComparison.OrdinalIgnoreCase)
+            || period.Contains("daily", StringComparison.OrdinalIgnoreCase))
+            return ("daily", "24h", DailyDurationMinutes, false);
+        return ("weekly", Strings.Window_Weekly, WeeklyDurationMinutes, true);
+    }
+
+    private static UsageMetric? ParsePayAsYouGoWindow(JsonElement root)
+    {
+        if (!root.TryGetProperty("payAsYouGo", out JsonElement payg) || payg.ValueKind != JsonValueKind.Object)
+            return null;
+        if (!TryReadNumber(payg, "limitCents", out double limitCents) || limitCents <= 0)
+            return null;
+        if (!TryReadNumber(payg, "usedCents", out double usedCents))
+            usedCents = 0;
+        double percent = Math.Clamp(usedCents / limitCents * 100.0, 0, 100);
+        return new UsageMetric(percent, null, MonthlyDurationMinutes);
+    }
+
+    private static string? ExtractJsonObject(string output)
+    {
+        string trimmed = output.Trim();
+        if (trimmed.StartsWith('{') && trimmed.EndsWith('}'))
+            return trimmed;
+        int start = trimmed.IndexOf('{');
+        int end = trimmed.LastIndexOf('}');
+        if (start >= 0 && end > start)
+            return trimmed[start..(end + 1)];
+        return null;
+    }
+
+    private static string? ReadString(JsonElement obj, string property) =>
+        obj.TryGetProperty(property, out JsonElement el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : null;
 
     /// Parses a JSON-RPC response from `grok agent stdio` `_x.ai/billing`.
     /// Exposed internally for Debug MCP parser probes.
@@ -364,6 +568,7 @@ public sealed class GrokUsageProvider : IUsageProvider
 
     private static bool IsAuthText(string text) =>
         text.Contains("login", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("logged in", StringComparison.OrdinalIgnoreCase)
         || text.Contains("auth", StringComparison.OrdinalIgnoreCase)
         || text.Contains("401", StringComparison.OrdinalIgnoreCase)
         || text.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)

@@ -229,7 +229,25 @@ internal static class DebugMcpServer
             && agyAuth.ErrorKind == UsageErrorKind.Auth
             && agyUsageAuth.ErrorKind == UsageErrorKind.Auth;
 
-        // 4. Grok CLI `grok agent stdio` `_x.ai/billing` JSON-RPC
+        // 4. Grok CLI `grok usage --json` (primary) and legacy `grok agent stdio` `_x.ai/billing` fallback
+        const string grokUsageJson = """
+        {
+          "status": "ok",
+          "plan": "Ultra",
+          "period": "weekly",
+          "usedPercent": 18.5,
+          "resetsAt": "2026-12-11T07:25:49Z",
+          "payAsYouGo": {
+            "mode": "unlimited",
+            "usedCents": 0
+          },
+          "partialFailure": null
+        }
+        """;
+        UsageSnapshot grokUsageSnap = GrokUsageProvider.ParseUsageJsonResponse(grokUsageJson);
+        UsageSnapshot grokUsageAuthErr = GrokUsageProvider.ParseUsageJsonResponse(
+            "{\"status\":\"unauthenticated\",\"error\":\"Not logged in\"}");
+
         const string grokJson = """
         {
           "jsonrpc": "2.0",
@@ -252,7 +270,12 @@ internal static class DebugMcpServer
         UsageSnapshot grokSnap = GrokUsageProvider.ParseBillingRpcResponse(grokJson);
         UsageSnapshot grokAuthErr = GrokUsageProvider.ParseBillingRpcResponse(
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32000,\"message\":\"unauthorized: please login\"}}");
-        bool grokOk = grokSnap.Error is null
+        bool grokOk = grokUsageSnap.Error is null
+            && grokUsageSnap.FiveHour is { Utilization: 18.5, WindowDurationMinutes: 10080 }
+            && grokUsageSnap.FiveHour.ResetsAt is not null
+            && grokUsageSnap.Windows?.Count == 1
+            && grokUsageAuthErr.ErrorKind == UsageErrorKind.Auth
+            && grokSnap.Error is null
             && grokSnap.FiveHour is { Utilization: 23.0, WindowDurationMinutes: 10080 }
             && grokSnap.Windows?.Count == 1
             && grokAuthErr.ErrorKind == UsageErrorKind.Auth;
@@ -347,8 +370,11 @@ internal static class DebugMcpServer
             && agyHeadlessArgs.SequenceEqual(new[] { "-p", "/usage", "--output-format", "json" })
             && agyAutoUpdateDisabled;
 
+        ProcessStartInfo grokUsagePsi = GrokUsageProvider.CreateUsageStartInfo("grok.exe");
         ProcessStartInfo grokPsi = GrokUsageProvider.CreateStartInfo("grok.exe");
-        bool grokOk = IsHiddenNeutral(grokPsi, neutralDir);
+        bool grokOk = IsHiddenNeutral(grokUsagePsi, neutralDir)
+            && grokUsagePsi.ArgumentList.SequenceEqual(new[] { "usage", "--json" })
+            && IsHiddenNeutral(grokPsi, neutralDir);
 
         bool fullscreenClassifyOk = UserActivity.IsFullscreenNotificationState(2)
             && UserActivity.IsFullscreenNotificationState(3)

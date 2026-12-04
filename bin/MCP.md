@@ -121,7 +121,7 @@ argument is ignored and cannot authorize installation.
 
 ## Debug Tools (Debug builds only)
 
-`probe_cli_parsers` verifies the Claude (`control_response`), Codex (`account/rateLimits/read`), Grok (`_x.ai/billing`), and Antigravity (`agy usage --json` / `-p /usage --output-format json` + `VtScreenBuffer` ConPTY fallback) parsers plus T3 Code pace calculations against synthetic payloads.
+`probe_cli_parsers` verifies the Claude (`control_response`), Codex (`account/rateLimits/read`), Grok (`grok usage --json` + legacy `_x.ai/billing`), and Antigravity (`agy usage --json` / `-p /usage --output-format json` + `VtScreenBuffer` ConPTY fallback) parsers plus T3 Code pace calculations against synthetic payloads.
 
 `probe_details_panel` renders an isolated T3 Code-style `DetailsForm` with synthetic multi-provider usage cards in dark and light themes; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%` for inspection.
 
