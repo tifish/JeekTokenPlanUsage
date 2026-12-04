@@ -105,12 +105,6 @@
   <data name="IconLabel_Weekly" xml:space="preserve">
     <value>7d · Weekly</value>
   </data>
-  <data name="IconLabel_CursorAuto" xml:space="preserve">
-    <value>Auto · Cursor</value>
-  </data>
-  <data name="IconLabel_CursorApi" xml:space="preserve">
-    <value>API · Other</value>
-  </data>
   <data name="IconLabel_Gemini5h" xml:space="preserve">
     <value>Gemini · 5h</value>
   </data>
@@ -341,24 +335,6 @@ Choose No to only change the setting and leave files in their current location.<
   <data name="Codex_AuthMissingToken" xml:space="preserve">
     <value>Credentials missing access_token (please log in to Codex)</value>
   </data>
-  <data name="Cursor_ReadCredFailed" xml:space="preserve">
-    <value>Cannot read Cursor credentials</value>
-  </data>
-  <data name="Cursor_TokenInvalid" xml:space="preserve">
-    <value>Token invalid. Please re-login in Cursor.</value>
-  </data>
-  <data name="Cursor_ResponseMissingPlan" xml:space="preserve">
-    <value>Response is missing planUsage</value>
-  </data>
-  <data name="Cursor_DbNotFound" xml:space="preserve">
-    <value>Cursor database not found (please log in to Cursor first)</value>
-  </data>
-  <data name="Cursor_CredEmpty" xml:space="preserve">
-    <value>Cursor credentials are empty (please log in to Cursor)</value>
-  </data>
-  <data name="Cursor_ReadCredFailedFormat" xml:space="preserve">
-    <value>Failed to read Cursor credentials: {0}</value>
-  </data>
   <data name="Grok_ReadCredFailed" xml:space="preserve">
     <value>Cannot read Grok credentials</value>
   </data>
@@ -382,18 +358,6 @@ Choose No to only change the setting and leave files in their current location.<
   </data>
   <data name="Grok_AuthMissingToken" xml:space="preserve">
     <value>Credentials missing access token (please log in with 'grok login')</value>
-  </data>
-  <data name="Jwt_Invalid" xml:space="preserve">
-    <value>JWT format is invalid</value>
-  </data>
-  <data name="Jwt_MissingSub" xml:space="preserve">
-    <value>JWT is missing sub field</value>
-  </data>
-  <data name="Jwt_EmptySub" xml:space="preserve">
-    <value>JWT sub is empty</value>
-  </data>
-  <data name="Jwt_ParseFailedFormat" xml:space="preserve">
-    <value>Failed to parse JWT: {0}</value>
   </data>
   <data name="Menu_Theme" xml:space="preserve"><value>Theme</value></data>
   <data name="Theme_System" xml:space="preserve"><value>Follow system</value></data>
@@ -421,9 +385,6 @@ Choose No to only change the setting and leave files in their current location.<
   <data name="Window_Monthly" xml:space="preserve"><value>Monthly</value></data>
   <data name="Window_MonthlySpend" xml:space="preserve"><value>Monthly spend</value></data>
   <data name="Window_MonthlyCreditLimit" xml:space="preserve"><value>Monthly credit limit</value></data>
-  <data name="Cursor_WindowAuto" xml:space="preserve"><value>Cursor Models</value></data>
-  <data name="Cursor_WindowApi" xml:space="preserve"><value>Other Models</value></data>
-  <data name="Cursor_WindowOverall" xml:space="preserve"><value>Overall</value></data>
   <data name="Panel_Left" xml:space="preserve"><value>left</value></data>
   <data name="Panel_ResetsNow" xml:space="preserve"><value>now</value></data>
   <data name="Panel_TooltipLeftWithPace" xml:space="preserve"><value>{0}% left · {1}% of the window left</value></data>

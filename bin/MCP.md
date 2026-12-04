@@ -70,7 +70,7 @@ Two independent endpoints share the transport but never share tools:
 Returns the current cached usage snapshot.
 
 ```json
-{ "provider": "claude | codex | cursor | antigravity | grok", "refresh": false }
+{ "provider": "claude | codex | antigravity | grok", "refresh": false }
 ```
 
 Both arguments are optional. Omit `provider` to return all providers.
@@ -121,18 +121,13 @@ argument is ignored and cannot authorize installation.
 
 ## Debug Tools (Debug builds only)
 
-`probe_cli_parsers` verifies the Claude (`control_response`), Codex (`account/rateLimits/read`), Cursor (`GetCurrentPeriodUsage`), Grok (`_x.ai/billing`), and Antigravity (`agy usage --json` / `-p /usage --output-format json` + `VtScreenBuffer` ConPTY fallback) parsers plus T3 Code pace calculations against synthetic payloads.
+`probe_cli_parsers` verifies the Claude (`control_response`), Codex (`account/rateLimits/read`), Grok (`_x.ai/billing`), and Antigravity (`agy usage --json` / `-p /usage --output-format json` + `VtScreenBuffer` ConPTY fallback) parsers plus T3 Code pace calculations against synthetic payloads.
 
 `probe_details_panel` renders an isolated T3 Code-style `DetailsForm` with synthetic multi-provider usage cards in dark and light themes; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%` for inspection.
 
 `probe_settings_dialog` verifies legacy `IconMode` migration, isolated `SettingsForm` controls, page switching, validation, and dark/light rendering across all pages; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%`.
 
 `probe_window_activation` verifies multi-monitor dialog placement, off-screen/minimized recovery, and foreground Z-order activation for `SettingsForm`.
-
-`probe_dependencies` takes no arguments and checks the deployed SQLite libraries
-with a parameterized Unicode read/write in a private in-memory database. It
-returns `sqliteVersion`, `managedSqliteVersion`, and `roundTrip`. It also emits
-a diagnostic log entry; no provider databases or credentials are accessed.
 
 `describe`, `get_value`, `set_value`, `invoke`, `list_members`, `read_logs` —
 the standard object-graph tools. Paths start at the root `Context`

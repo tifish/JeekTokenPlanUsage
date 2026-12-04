@@ -646,7 +646,6 @@ internal sealed class DetailsForm : Form
             // Distinct provider accents across dark and light surfaces.
             "claude" => Color.FromArgb(217, 119, 87),     // #d97757
             "codex" => dark ? Color.FromArgb(110, 168, 255) : Color.FromArgb(42, 116, 228),
-            "cursor" => Color.FromArgb(139, 139, 139),    // #8b8b8b
             "antigravity" => dark ? Color.FromArgb(46, 204, 118) : Color.FromArgb(22, 158, 88),
             "grok" => Color.FromArgb(156, 120, 245),
             _ => fallback,

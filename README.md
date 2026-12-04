@@ -8,7 +8,6 @@ Supported providers:
 
 - **Claude** (Claude Code) — 5-hour and weekly windows
 - **Codex** (OpenAI) — 5-hour and weekly windows
-- **Cursor** — plan and API usage
 - **Grok** (xAI) — CLI billing windows
 
 Features: per-provider tray icons with tooltips, a details popup, an optional

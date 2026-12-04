@@ -48,7 +48,6 @@ internal sealed record McpUiSettings(
     bool RunAtStartup,
     bool ShowClaude,
     bool ShowCodex,
-    bool ShowCursor,
     bool ShowAntigravity,
     bool ShowGrok,
     IReadOnlyList<string> ProviderOrder,

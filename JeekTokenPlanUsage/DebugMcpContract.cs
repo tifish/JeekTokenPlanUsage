@@ -11,7 +11,7 @@ internal static class DebugMcpContract
     [
         Tool("probe_startup_shortcut", "Create, inspect and remove an isolated startup shortcut without changing the user's startup entries.", new JsonObject()),
         Tool("probe_adapter_installation", "Test first install, replacement with an open file, stale backup cleanup and timestamps in an isolated directory.", new JsonObject()),
-        Tool("probe_cli_parsers", "Verify Claude, Codex, Cursor, Antigravity (headless JSON and ConPTY), and Grok CLI parsers plus T3 Code pace calculations using synthetic payloads.", new JsonObject()),
+        Tool("probe_cli_parsers", "Verify Claude, Codex, Antigravity (headless JSON and ConPTY), and Grok CLI parsers plus T3 Code pace calculations using synthetic payloads.", new JsonObject()),
         Tool("probe_cli_isolation", "Verify hidden CLI launch isolation (neutral working directory, empty strict MCP config for Claude, disabled plugin sync for Codex) and fullscreen-app pause classification.", new JsonObject()),
         Tool(
             "probe_details_panel",
@@ -30,10 +30,6 @@ internal static class DebugMcpContract
         Tool(
             "probe_window_activation",
             "Verify multi-monitor dialog placement, off-screen/minimized recovery, and foreground Z-order activation for SettingsForm.",
-            new JsonObject()),
-        Tool(
-            "probe_dependencies",
-            "Verify managed/native SQLite loading and a parameterized Unicode read/write in a private in-memory database; returns versions and roundTrip. No credentials or live databases are accessed.",
             new JsonObject()),
         Tool(
             "probe_threshold_notifications",

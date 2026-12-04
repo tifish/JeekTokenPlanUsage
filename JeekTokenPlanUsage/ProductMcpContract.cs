@@ -12,7 +12,7 @@ internal static class ProductMcpContract
     [
         Tool(
             "get_usage",
-            "Return current Claude, Codex, Cursor, Antigravity, and Grok plan usage from the tray app.",
+            "Return current Claude, Codex, Antigravity, and Grok plan usage from the tray app.",
             new JsonObject
             {
                 ["provider"] = ProviderProp("Optional provider id. Omit it to return all providers."),
@@ -97,7 +97,7 @@ internal static class ProductMcpContract
     private static JsonObject ProviderProp(string description) => new()
     {
         ["type"] = "string",
-        ["enum"] = new JsonArray("claude", "codex", "cursor", "antigravity", "grok"),
+        ["enum"] = new JsonArray("claude", "codex", "antigravity", "grok"),
         ["description"] = description,
     };
 

@@ -4,7 +4,7 @@
 
 ## 为什么不用 WinForms `NotifyIcon`
 
-本程序最多会在系统托盘里同时显示 12 个图标（1 个 anchor，或各 provider 的实际额度图标：Claude 2 + Codex 2 + Cursor 2 + Antigravity 4 + Grok 1）。WinForms 的 `NotifyIcon` 在多图标场景下有一个致命问题：**Windows 11 的拖动重排（drag-to-reorder）会失效甚至错乱**。
+本程序最多会在系统托盘里同时显示 10 个图标（1 个 anchor，或各 provider 的实际额度图标：Claude 2 + Codex 2 + Antigravity 4 + Grok 1）。WinForms 的 `NotifyIcon` 在多图标场景下有一个致命问题：**Windows 11 的拖动重排（drag-to-reorder）会失效甚至错乱**。
 
 根因：
 

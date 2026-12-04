@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using JeekTools;
-using Microsoft.Data.Sqlite;
 using System.Text.Json.Nodes;
 
 namespace JeekTokenPlanUsage;
@@ -59,7 +58,6 @@ internal static class DebugMcpServer
 
         host.AddTool("probe_threshold_notifications", args =>
             Task.FromResult(ProbeThresholdNotifications(args)));
-        host.AddTool("probe_dependencies", _ => Task.FromResult(ProbeDependencies()));
         host.AddTool("probe_adapter_installation", _ => Task.FromResult(ProbeAdapterInstallation()));
         host.AddTool("probe_cli_parsers", _ => Task.FromResult(ProbeCliParsers()));
         host.AddTool("probe_cli_isolation", _ => Task.FromResult(ProbeCliIsolation()));
@@ -143,28 +141,7 @@ internal static class DebugMcpServer
             && codexSnap.Windows?.Count == 2
             && codexAuthErr.ErrorKind == UsageErrorKind.Auth;
 
-        // 3. Cursor Connect RPC (GetCurrentPeriodUsage)
-        long cycleStart = now.AddDays(-10).ToUnixTimeMilliseconds();
-        long cycleEnd = now.AddDays(20).ToUnixTimeMilliseconds();
-        string cursorJson = $$"""
-        {
-          "billingCycleStart": "{{cycleStart}}",
-          "billingCycleEnd": "{{cycleEnd}}",
-          "planUsage": {
-            "totalPercentUsed": 22.0,
-            "autoPercentUsed": 12.5,
-            "apiPercentUsed": 48.0
-          }
-        }
-        """;
-        UsageSnapshot cursorSnap = CursorUsageProvider.ParseConnectUsageResponse(cursorJson);
-        bool cursorOk = cursorSnap.Error is null
-            && cursorSnap.FiveHour is { Utilization: 12.5 }
-            && cursorSnap.Weekly is { Utilization: 48.0 }
-            && cursorSnap.FiveHour.WindowDurationMinutes is > 40000
-            && cursorSnap.Windows?.Count == 2;
-
-        // 4. Antigravity JSON (`agy usage --json` / `-p /usage --output-format json`) + ConPTY VT fallback
+        // 3. Antigravity JSON (`agy usage --json` / `-p /usage --output-format json`) + ConPTY VT fallback
         const string agyHeadlessJson = """
         {
           "conversation_id": "",
@@ -252,7 +229,7 @@ internal static class DebugMcpServer
             && agyAuth.ErrorKind == UsageErrorKind.Auth
             && agyUsageAuth.ErrorKind == UsageErrorKind.Auth;
 
-        // 5. Grok CLI `grok agent stdio` `_x.ai/billing` JSON-RPC
+        // 4. Grok CLI `grok agent stdio` `_x.ai/billing` JSON-RPC
         const string grokJson = """
         {
           "jsonrpc": "2.0",
@@ -280,7 +257,7 @@ internal static class DebugMcpServer
             && grokSnap.Windows?.Count == 1
             && grokAuthErr.ErrorKind == UsageErrorKind.Auth;
 
-        // 6. T3 Code pace math & remaining-quota tray badge formatting
+        // 5. T3 Code pace math & remaining-quota tray badge formatting
         var aheadMetric = new UsageMetric(80, now.AddHours(4), 300);  // elapsed 20%, used 80% -> Ahead
         var onMetric = new UsageMetric(50, now.AddMinutes(150), 300); // elapsed 50%, used 50% -> On
         var underMetric = new UsageMetric(15, now.AddHours(1), 300);  // elapsed 80%, used 15% -> Under
@@ -301,12 +278,11 @@ internal static class DebugMcpServer
             && UsageFormatting.PaceOf(underMetric, now) == LimitPace.Under
             && iconBadgeOk;
 
-        bool allOk = claudeOk && codexOk && cursorOk && agyOk && grokOk && paceOk;
+        bool allOk = claudeOk && codexOk && agyOk && grokOk && paceOk;
         var data = new JsonObject
         {
             ["claudeOk"] = claudeOk,
             ["codexOk"] = codexOk,
-            ["cursorOk"] = cursorOk,
             ["antigravityJsonOk"] = agyJsonOk,
             ["antigravityOk"] = agyOk,
             ["grokOk"] = grokOk,
@@ -426,11 +402,6 @@ internal static class DebugMcpServer
                 new DetailsForm.WindowItem("Session", false, new UsageMetric(78, now.AddHours(3).AddMinutes(40), 300)),
                 new DetailsForm.WindowItem("Weekly", true, new UsageMetric(35, now.AddDays(4).AddHours(12), 10080)),
             }, null),
-            new("cursor", "Cursor", Color.FromArgb(139, 139, 139), new[]
-            {
-                new DetailsForm.WindowItem("Cursor Models", true, new UsageMetric(18, now.AddDays(19), 43200)),
-                new DetailsForm.WindowItem("Other Models", true, new UsageMetric(62, now.AddDays(19), 43200)),
-            }, null),
             new("antigravity", "Antigravity", Color.FromArgb(46, 204, 118), new[]
             {
                 new DetailsForm.WindowItem("Gemini · 5h", false, new UsageMetric(20, now.AddHours(3), 300)),
@@ -498,7 +469,7 @@ internal static class DebugMcpServer
             providerSlotColors[row.ProviderId] = slotObj;
         }
 
-        bool ok = width > 300 && height > 400 && form.CurrentSections.Count == 5;
+        bool ok = width > 300 && height > 400 && form.CurrentSections.Count == 4;
         var data = new JsonObject
         {
             ["ok"] = ok,
@@ -526,7 +497,6 @@ internal static class DebugMcpServer
         AppSettings migratedSingle = AppSettings.FromRoamingJsonForProbe("{\"IconMode\":\"Single\"}");
         bool singleOk = migratedSingle.ClaudeIcons.SequenceEqual(new[] { "5h" })
             && migratedSingle.CodexIcons.SequenceEqual(new[] { "5h" })
-            && migratedSingle.CursorIcons.SequenceEqual(new[] { "api" })
             && migratedSingle.AntigravityIcons.SequenceEqual(new[] { "gemini_5h" })
             && migratedSingle.GrokIcons.SequenceEqual(new[] { "7d" });
 
@@ -534,13 +504,12 @@ internal static class DebugMcpServer
         bool noneOk = ProviderIconIds.AllProviders.All(p => migratedNone.GetProviderIcons(p).Count == 0);
 
         AppSettings explicitEmpty = AppSettings.FromRoamingJsonForProbe(
-            "{\"IconMode\":\"Double\",\"ClaudeIcons\":[],\"CursorIcons\":[\"auto\"],\"AntigravityIcons\":[\"5h\",\"7d\"],\"GrokIcons\":[\"7d\",\"mo\"],\"ProviderOrder\":[\"grok\",\"antigravity\",\"grok\",\"unknown\"]}");
+            "{\"IconMode\":\"Double\",\"ShowCursor\":true,\"CursorIcons\":[\"auto\"],\"ClaudeIcons\":[],\"AntigravityIcons\":[\"5h\",\"7d\"],\"GrokIcons\":[\"7d\",\"mo\"],\"ProviderOrder\":[\"grok\",\"cursor\",\"antigravity\",\"grok\",\"unknown\"]}");
         bool explicitOk = explicitEmpty.ClaudeIcons.Count == 0
-            && explicitEmpty.CursorIcons.SequenceEqual(new[] { "auto" })
             && explicitEmpty.CodexIcons.SequenceEqual(new[] { "5h", "7d" })
             && explicitEmpty.AntigravityIcons.SequenceEqual(new[] { "gemini_5h", "gemini_7d", "claude_gpt_5h", "claude_gpt_7d" })
             && explicitEmpty.GrokIcons.SequenceEqual(new[] { "7d" })
-            && explicitEmpty.ProviderOrder.SequenceEqual(new[] { "grok", "antigravity", "claude", "codex", "cursor" });
+            && explicitEmpty.ProviderOrder.SequenceEqual(new[] { "grok", "antigravity", "claude", "codex" });
 
         // 2. Render isolated SettingsForm offscreen in dark and light themes across all pages and verify controls/validation.
         SettingsForm.SettingsSnapshot snapshot = context.BuildSettingsSnapshot();
@@ -1011,43 +980,6 @@ internal static class DebugMcpServer
                 ["isError"] = !(first && replaced && cleaned && timestamp) };
         }
         finally { Directory.Delete(root, recursive: true); }
-    }
-
-    // Exercise the deployed managed/native SQLite pair with synthetic data.
-    // Never open a provider's database or read credentials for this probe.
-    private static JsonObject ProbeDependencies()
-    {
-        using var connection = new SqliteConnection("Data Source=:memory:;Pooling=False");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT NOT NULL)";
-        command.ExecuteNonQuery();
-        command.CommandText = "INSERT INTO ItemTable (key, value) VALUES ($key, $value)";
-        command.Parameters.AddWithValue("$key", "debug-probe");
-        command.Parameters.AddWithValue("$value", "SQLite 测试");
-        command.ExecuteNonQuery();
-        command.CommandText = "SELECT value FROM ItemTable WHERE key = $key";
-        bool roundTrip = Equals(command.ExecuteScalar(), "SQLite 测试");
-        command.Parameters.Clear();
-        command.CommandText = "SELECT sqlite_version()";
-        string? sqliteVersion = command.ExecuteScalar()?.ToString();
-        Log.Info($"Dependency probe: SQLite {sqliteVersion}, roundTrip={roundTrip}");
-        var data = new JsonObject
-        {
-            ["sqliteVersion"] = sqliteVersion,
-            ["managedSqliteVersion"] = typeof(SqliteConnection).Assembly.GetName().Version?.ToString(),
-            ["roundTrip"] = roundTrip,
-        };
-        return new JsonObject
-        {
-            ["content"] = new JsonArray(new JsonObject
-            {
-                ["type"] = "text",
-                ["text"] = data.ToJsonString(),
-            }),
-            ["structuredContent"] = data,
-            ["isError"] = !roundTrip,
-        };
     }
 
     // Runs the same decision code as the tray, but never touches live state,

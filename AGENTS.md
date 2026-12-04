@@ -40,7 +40,6 @@ See [bin/MCP.md](bin/MCP.md) for tool usage.
 
 - [Claude 用量获取](Docs/ClaudeUsage.md)
 - [Codex 用量获取](Docs/CodexUsage.md)
-- [Cursor 用量获取](Docs/CursorUsage.md)
 - [Antigravity 用量获取](Docs/AntigravityUsage.md)
 - [Grok 用量获取](Docs/GrokUsage.md)
 - [自动更新](Docs/AutoUpdate.md)

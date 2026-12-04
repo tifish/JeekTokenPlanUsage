@@ -43,7 +43,7 @@ internal static class ProductMcpServer
             DefaultPort = 0,
             Describe = () =>
                 "JeekTokenPlanUsage product MCP: token plan usage snapshots for Claude, "
-                + "Codex, Cursor, Antigravity, and Grok, plus tray-menu-equivalent UI actions.",
+                + "Codex, Antigravity, and Grok, plus tray-menu-equivalent UI actions.",
             ToolListProvider = ProductMcpContract.BuildToolList,
         });
 
@@ -151,7 +151,7 @@ internal static class ProductMcpServer
             $"paused: {s.Paused.ToString().ToLowerInvariant()}",
             $"detailsVisible: {state.DetailsVisible.ToString().ToLowerInvariant()}",
             $"settingsVisible: {state.SettingsVisible.ToString().ToLowerInvariant()}",
-            $"providers: claude={s.ShowClaude.ToString().ToLowerInvariant()}, codex={s.ShowCodex.ToString().ToLowerInvariant()}, cursor={s.ShowCursor.ToString().ToLowerInvariant()}, antigravity={s.ShowAntigravity.ToString().ToLowerInvariant()}, grok={s.ShowGrok.ToString().ToLowerInvariant()}",
+            $"providers: claude={s.ShowClaude.ToString().ToLowerInvariant()}, codex={s.ShowCodex.ToString().ToLowerInvariant()}, antigravity={s.ShowAntigravity.ToString().ToLowerInvariant()}, grok={s.ShowGrok.ToString().ToLowerInvariant()}",
             $"providerOrder: {string.Join(", ", s.ProviderOrder)}",
             $"providerIcons: {providerIconsText}",
             $"pollMinutes: {s.PollMinutes}",

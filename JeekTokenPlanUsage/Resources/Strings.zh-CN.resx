@@ -105,12 +105,6 @@
   <data name="IconLabel_Weekly" xml:space="preserve">
     <value>7d · 每周</value>
   </data>
-  <data name="IconLabel_CursorAuto" xml:space="preserve">
-    <value>Auto · Cursor</value>
-  </data>
-  <data name="IconLabel_CursorApi" xml:space="preserve">
-    <value>API · 第三方</value>
-  </data>
   <data name="IconLabel_Gemini5h" xml:space="preserve">
     <value>Gemini · 5小时</value>
   </data>
@@ -341,24 +335,6 @@
   <data name="Codex_AuthMissingToken" xml:space="preserve">
     <value>凭据缺少 access_token (请登录 Codex)</value>
   </data>
-  <data name="Cursor_ReadCredFailed" xml:space="preserve">
-    <value>无法读取 Cursor 凭据</value>
-  </data>
-  <data name="Cursor_TokenInvalid" xml:space="preserve">
-    <value>Token 失效，请在 Cursor 中重新登录</value>
-  </data>
-  <data name="Cursor_ResponseMissingPlan" xml:space="preserve">
-    <value>响应缺少 planUsage</value>
-  </data>
-  <data name="Cursor_DbNotFound" xml:space="preserve">
-    <value>未找到 Cursor 数据库 (请先登录 Cursor)</value>
-  </data>
-  <data name="Cursor_CredEmpty" xml:space="preserve">
-    <value>Cursor 凭据为空 (请在 Cursor 中登录)</value>
-  </data>
-  <data name="Cursor_ReadCredFailedFormat" xml:space="preserve">
-    <value>读取 Cursor 凭据失败: {0}</value>
-  </data>
   <data name="Grok_ReadCredFailed" xml:space="preserve">
     <value>无法读取 Grok 凭据</value>
   </data>
@@ -382,18 +358,6 @@
   </data>
   <data name="Grok_AuthMissingToken" xml:space="preserve">
     <value>凭据缺少 access token（请运行 grok login 登录）</value>
-  </data>
-  <data name="Jwt_Invalid" xml:space="preserve">
-    <value>JWT 格式无效</value>
-  </data>
-  <data name="Jwt_MissingSub" xml:space="preserve">
-    <value>JWT 缺少 sub 字段</value>
-  </data>
-  <data name="Jwt_EmptySub" xml:space="preserve">
-    <value>JWT sub 为空</value>
-  </data>
-  <data name="Jwt_ParseFailedFormat" xml:space="preserve">
-    <value>解析 JWT 失败: {0}</value>
   </data>
   <data name="Menu_Theme" xml:space="preserve"><value>主题</value></data>
   <data name="Theme_System" xml:space="preserve"><value>跟随系统</value></data>
@@ -421,9 +385,6 @@
   <data name="Window_Monthly" xml:space="preserve"><value>每月</value></data>
   <data name="Window_MonthlySpend" xml:space="preserve"><value>月度超额</value></data>
   <data name="Window_MonthlyCreditLimit" xml:space="preserve"><value>月度额度</value></data>
-  <data name="Cursor_WindowAuto" xml:space="preserve"><value>Cursor 模型</value></data>
-  <data name="Cursor_WindowApi" xml:space="preserve"><value>第三方模型</value></data>
-  <data name="Cursor_WindowOverall" xml:space="preserve"><value>总配额</value></data>
   <data name="Panel_Left" xml:space="preserve"><value>剩余</value></data>
   <data name="Panel_ResetsNow" xml:space="preserve"><value>即将重置</value></data>
   <data name="Panel_TooltipLeftWithPace" xml:space="preserve"><value>剩余 {0}% · 窗口剩余时间 {1}%</value></data>

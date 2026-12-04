@@ -18,7 +18,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     // After a successful Claude poll whose returned reset time is already in
     // the past, poll again at this cadence until the API rolls over to a new
-    // window. Claude-only; Codex / Cursor don't need this.
+    // window. Claude-only; Codex doesn't need this.
     private static readonly TimeSpan ClaudeFastPollAfterReset = TimeSpan.FromSeconds(10);
 
     // While Claude usage is actively increasing, keep a short burst of faster
@@ -40,7 +40,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private readonly ClaudeUsageProvider _claude = new();
     private readonly CodexUsageProvider _codex = new();
-    private readonly CursorUsageProvider _cursor = new();
     private readonly AntigravityUsageProvider _antigravity = new();
     private readonly GrokUsageProvider _grok = new();
 
@@ -53,8 +52,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private static readonly Guid ClaudeSecondaryGuid = new("bf0f5b5e-8163-41fa-ac2c-a7f6b6170148");
     private static readonly Guid CodexPrimaryGuid = new("3de345d0-48fd-4539-be26-d355a6c02b21");
     private static readonly Guid CodexSecondaryGuid = new("1d7bd7f9-da62-4c65-8127-a198d80fbe96");
-    private static readonly Guid CursorPrimaryGuid = new("34c0a3e5-d659-4612-bfb0-8c9470d65304");
-    private static readonly Guid CursorSecondaryGuid = new("39ce63d9-34ad-4ccc-85ee-4a97070cc2aa");
     private static readonly Guid AntigravityGemini5hGuid = new("6c4d9e1a-2f8b-4a53-9d1e-7a3b5c8f2104");
     private static readonly Guid AntigravityGeminiWeeklyGuid = new("7d5e0f2b-3a9c-4b64-ae2f-8b4c6d9a3215");
     private static readonly Guid AntigravityThirdParty5hGuid = new("8e6f1a3c-4b0d-4c75-bf3a-9c5d7e0b4326");
@@ -64,13 +61,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private readonly ProviderIcons _claudeIcons;
     private readonly ProviderIcons _codexIcons;
-    private readonly ProviderIcons _cursorIcons;
     private readonly ProviderIcons _antigravityIcons;
     private readonly ProviderIcons _grokIcons;
 
     private readonly WinTimer _claudeTimer;
     private readonly WinTimer _codexTimer;
-    private readonly WinTimer _cursorTimer;
     private readonly WinTimer _antigravityTimer;
     private readonly WinTimer _grokTimer;
 
@@ -89,13 +84,11 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     // keeps rapid lock/unlock cycles from firing a request per event.
     private DateTimeOffset _claudeLastPollAt = DateTimeOffset.MinValue;
     private DateTimeOffset _codexLastPollAt = DateTimeOffset.MinValue;
-    private DateTimeOffset _cursorLastPollAt = DateTimeOffset.MinValue;
     private DateTimeOffset _antigravityLastPollAt = DateTimeOffset.MinValue;
     private DateTimeOffset _grokLastPollAt = DateTimeOffset.MinValue;
 
     private UsageSnapshot? _claudeSnap;
     private UsageSnapshot? _codexSnap;
-    private UsageSnapshot? _cursorSnap;
     private UsageSnapshot? _antigravitySnap;
     private UsageSnapshot? _grokSnap;
 
@@ -117,7 +110,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     private bool _codexAuthNotified;
     private bool _codexIdlePaused;
     private int _codexRetryCount;
-    private bool _cursorBusy;
     private bool _antigravityBusy;
     private bool _antigravityAuthPaused;
     private bool _antigravityAuthNotified;
@@ -165,7 +157,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
         ContextMenuStrip menu = BuildMenu();
 
-        // Frame colors echo the brand icons: Claude = orange, Codex = blue, Cursor = monochrome dark;
+        // Frame colors echo the brand icons: Claude = orange, Codex = blue;
         // the shorter window uses the brighter shade, the longer one the deeper shade.
         Func<bool> notifyEnabled = () => _settings.EnableThresholdNotifications;
         Action onLeftClick = HandleLeftClick;
@@ -195,25 +187,9 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             onLeftClick,
             fallbackNotify
         );
-        // Cursor's brand mark is monochrome with a slight cool cast; we use a light
-        // and a deep cool slate. Avoid going near pure black — it disappears on
-        // dark taskbars. Both pools reset on the monthly billing cycle, so both
-        // use the long (MM-dd) date format.
-        _cursorIcons = new ProviderIcons(
-            "Cursor",
-            new[]
-            {
-                new IconSlotSpec(ProviderIconIds.CursorAuto, new WindowSpec(Color.FromArgb(170, 175, 190), "Auto", LongDate: true), CursorPrimaryGuid, static s => s.FiveHour),
-                new IconSlotSpec(ProviderIconIds.CursorApi, new WindowSpec(Color.FromArgb(85, 95, 120), "API", LongDate: true), CursorSecondaryGuid, static s => s.Weekly),
-            },
-            menu,
-            notifyEnabled,
-            onLeftClick,
-            fallbackNotify
-        );
         // Antigravity exposes 4 distinct quota buckets across two model groups:
         // Gemini (bright / deep emerald green) and Claude & GPT (bright / deep rose),
-        // keeping Antigravity clearly distinct from Grok's purple as well as Claude/Codex/Cursor.
+        // keeping Antigravity clearly distinct from Grok's purple as well as Claude/Codex.
         _antigravityIcons = new ProviderIcons(
             "Antigravity",
             new[]
@@ -279,9 +255,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _codexTimer = new WinTimer { Interval = _baseIntervalMs };
         _codexTimer.Tick += async (_, _) => await RefreshCodexAsync();
 
-        _cursorTimer = new WinTimer { Interval = _baseIntervalMs };
-        _cursorTimer.Tick += async (_, _) => await RefreshCursorAsync();
-
         _antigravityTimer = new WinTimer { Interval = _baseIntervalMs };
         _antigravityTimer.Tick += async (_, _) => await RefreshAntigravityAsync();
 
@@ -309,8 +282,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 _ = RefreshClaudeAsync(force: true);
             if (_settings.ShowCodex)
                 _ = RefreshCodexAsync(force: true);
-            if (_settings.ShowCursor)
-                _ = RefreshCursorAsync();
             if (_settings.ShowAntigravity)
                 _ = RefreshAntigravityAsync(force: true);
             if (_settings.ShowGrok)
@@ -399,7 +370,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             {
                 "claude" => BuildRow("claude", "Claude", _claudeIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
                 "codex" => BuildRow("codex", "Codex", _codexIcons, new[] { Strings.IconLabel_Session, Strings.IconLabel_Weekly }),
-                "cursor" => BuildRow("cursor", "Cursor", _cursorIcons, new[] { Strings.IconLabel_CursorAuto, Strings.IconLabel_CursorApi }),
                 "antigravity" => BuildRow("antigravity", "Antigravity", _antigravityIcons, new[]
                 {
                     Strings.IconLabel_Gemini5h,
@@ -445,7 +415,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
         bool prevClaude = _settings.ShowClaude;
         bool prevCodex = _settings.ShowCodex;
-        bool prevCursor = _settings.ShowCursor;
         bool prevAntigravity = _settings.ShowAntigravity;
         bool prevGrok = _settings.ShowGrok;
 
@@ -539,8 +508,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             tasks.Add(RefreshClaudeAsync(force: true));
         if (!prevCodex && _settings.ShowCodex)
             tasks.Add(RefreshCodexAsync(force: true));
-        if (!prevCursor && _settings.ShowCursor)
-            tasks.Add(RefreshCursorAsync());
         if (!prevAntigravity && _settings.ShowAntigravity)
             tasks.Add(RefreshAntigravityAsync(force: true));
         if (!prevGrok && _settings.ShowGrok)
@@ -672,7 +639,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _grokRetryCount = 0;
         _claudeTimer.Interval = _baseIntervalMs;
         _codexTimer.Interval = _baseIntervalMs;
-        _cursorTimer.Interval = _baseIntervalMs;
         _antigravityTimer.Interval = _baseIntervalMs;
         _grokTimer.Interval = _baseIntervalMs;
 
@@ -755,24 +721,21 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
             bool refreshClaude = _settings.ShowClaude && now - _claudeLastPollAt >= window;
             bool refreshCodex = _settings.ShowCodex && now - _codexLastPollAt >= window;
-            bool refreshCursor = _settings.ShowCursor && now - _cursorLastPollAt >= window;
             bool refreshAntigravity = _settings.ShowAntigravity && now - _antigravityLastPollAt >= window;
             bool refreshGrok = _settings.ShowGrok && now - _grokLastPollAt >= window;
 
-            if (!refreshClaude && !refreshCodex && !refreshCursor && !refreshAntigravity && !refreshGrok)
+            if (!refreshClaude && !refreshCodex && !refreshAntigravity && !refreshGrok)
             {
                 Log.Info($"Skipping refresh on {reason}; all providers polled within base interval");
                 return;
             }
 
             Log.Info(
-                $"Forcing refresh on {reason} (claude={refreshClaude}, codex={refreshCodex}, cursor={refreshCursor}, antigravity={refreshAntigravity}, grok={refreshGrok})");
+                $"Forcing refresh on {reason} (claude={refreshClaude}, codex={refreshCodex}, antigravity={refreshAntigravity}, grok={refreshGrok})");
             if (refreshClaude)
                 _ = RefreshClaudeAsync(force: true);
             if (refreshCodex)
                 _ = RefreshCodexAsync(force: true);
-            if (refreshCursor)
-                _ = RefreshCursorAsync();
             if (refreshAntigravity)
                 _ = RefreshAntigravityAsync(force: true);
             if (refreshGrok)
@@ -795,7 +758,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             {
                 case "claude": ApplyProviderIcons("claude", _claudeIcons); break;
                 case "codex": ApplyProviderIcons("codex", _codexIcons); break;
-                case "cursor": ApplyProviderIcons("cursor", _cursorIcons); break;
                 case "antigravity": ApplyProviderIcons("antigravity", _antigravityIcons); break;
                 case "grok": ApplyProviderIcons("grok", _grokIcons); break;
             }
@@ -809,7 +771,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     {
         bool anyIcon = _claudeIcons.HasVisibleIcon
             || _codexIcons.HasVisibleIcon
-            || _cursorIcons.HasVisibleIcon
             || _antigravityIcons.HasVisibleIcon
             || _grokIcons.HasVisibleIcon;
         _anchor.Visible = !anyIcon;
@@ -822,8 +783,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         if (_claudeIcons.ShowNotification(title, body))
             return true;
         if (_codexIcons.ShowNotification(title, body))
-            return true;
-        if (_cursorIcons.ShowNotification(title, body))
             return true;
         if (_antigravityIcons.ShowNotification(title, body))
             return true;
@@ -840,7 +799,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         {
             _claudeTimer.Stop();
             _codexTimer.Stop();
-            _cursorTimer.Stop();
             _antigravityTimer.Stop();
             _grokTimer.Stop();
             return;
@@ -855,11 +813,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _codexTimer.Start();
         else
             _codexTimer.Stop();
-
-        if (_settings.ShowCursor)
-            _cursorTimer.Start();
-        else
-            _cursorTimer.Stop();
 
         if (_settings.ShowAntigravity)
             _antigravityTimer.Start();
@@ -910,7 +863,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
     {
         _claudeIcons.SetPaused(_paused);
         _codexIcons.SetPaused(_paused);
-        _cursorIcons.SetPaused(_paused);
         _antigravityIcons.SetPaused(_paused);
         _grokIcons.SetPaused(_paused);
         Icon rendered = IconRenderer.Render(
@@ -938,7 +890,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _grokRetryCount = 0;
         _claudeTimer.Interval = _baseIntervalMs;
         _codexTimer.Interval = _baseIntervalMs;
-        _cursorTimer.Interval = _baseIntervalMs;
         _antigravityTimer.Interval = _baseIntervalMs;
         _grokTimer.Interval = _baseIntervalMs;
     }
@@ -1046,8 +997,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             tasks.Add(RefreshClaudeAsync(forceClaude));
         if (_settings.ShowCodex)
             tasks.Add(RefreshCodexAsync(forceCodex));
-        if (_settings.ShowCursor)
-            tasks.Add(RefreshCursorAsync());
         if (_settings.ShowAntigravity)
             tasks.Add(RefreshAntigravityAsync(forceAntigravity));
         if (_settings.ShowGrok)
@@ -1080,7 +1029,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
                 await Task.WhenAll(
                     RefreshClaudeAsync(force: true),
                     RefreshCodexAsync(force: true),
-                    RefreshCursorAsync(),
                     RefreshAntigravityAsync(force: true),
                     RefreshGrokAsync(force: true));
                 break;
@@ -1091,10 +1039,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
             case "codex":
                 await RefreshCodexAsync(force: true);
-                break;
-
-            case "cursor":
-                await RefreshCursorAsync();
                 break;
 
             case "antigravity":
@@ -1109,14 +1053,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private McpUsageState BuildMcpUsageState(string? provider)
     {
-        var providers = new List<McpProviderState>(5);
+        var providers = new List<McpProviderState>(4);
         foreach (string id in ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder))
         {
             switch (id)
             {
                 case "claude": AddProvider("claude", "Claude", _settings.ShowClaude, _claudeLastPollAt, _claudeSnap); break;
                 case "codex": AddProvider("codex", "Codex", _settings.ShowCodex, _codexLastPollAt, _codexSnap); break;
-                case "cursor": AddProvider("cursor", "Cursor", _settings.ShowCursor, _cursorLastPollAt, _cursorSnap); break;
                 case "antigravity": AddProvider("antigravity", "Antigravity", _settings.ShowAntigravity, _antigravityLastPollAt, _antigravitySnap); break;
                 case "grok": AddProvider("grok", "Grok", _settings.ShowGrok, _grokLastPollAt, _grokSnap); break;
             }
@@ -1171,11 +1114,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
         return provider switch
         {
-            "cursor" => new[]
-            {
-                Make("auto", "Auto", snapshot?.FiveHour),
-                Make("api", "API", snapshot?.Weekly),
-            },
             "grok" => new[]
             {
                 Make("weekly", "7d", snapshot?.FiveHour),
@@ -1195,7 +1133,7 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             return null;
 
         string normalized = provider.Trim().ToLowerInvariant();
-        return normalized is "claude" or "codex" or "cursor" or "antigravity" or "grok"
+        return normalized is "claude" or "codex" or "antigravity" or "grok"
             ? normalized
             : throw new ArgumentException($"Unknown provider: {provider}");
     }
@@ -1376,7 +1314,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _settings.RunAtStartup,
             _settings.ShowClaude,
             _settings.ShowCodex,
-            _settings.ShowCursor,
             _settings.ShowAntigravity,
             _settings.ShowGrok,
             ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder),
@@ -1438,7 +1375,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         {
             ["claude"] = _settings.ClaudeIcons.ToArray(),
             ["codex"] = _settings.CodexIcons.ToArray(),
-            ["cursor"] = _settings.CursorIcons.ToArray(),
             ["antigravity"] = _settings.AntigravityIcons.ToArray(),
             ["grok"] = _settings.GrokIcons.ToArray(),
         };
@@ -1448,7 +1384,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         {
             ["claude"] = ProviderIconIds.OptionsFor("claude"),
             ["codex"] = ProviderIconIds.OptionsFor("codex"),
-            ["cursor"] = ProviderIconIds.OptionsFor("cursor"),
             ["antigravity"] = ProviderIconIds.OptionsFor("antigravity"),
             ["grok"] = ProviderIconIds.OptionsFor("grok"),
         };
@@ -1482,7 +1417,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         {
             case "claude": await RefreshClaudeAsync(force: true); break;
             case "codex": await RefreshCodexAsync(force: true); break;
-            case "cursor": await RefreshCursorAsync(); break;
             case "antigravity": await RefreshAntigravityAsync(force: true); break;
             case "grok": await RefreshGrokAsync(force: true); break;
         }
@@ -1960,27 +1894,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
         _codexAuthCredentialSignature = string.Empty;
     }
 
-    private async Task RefreshCursorAsync()
-    {
-        if (_cursorBusy || _disposed || _paused)
-            return;
-        _cursorBusy = true;
-        try
-        {
-            UsageSnapshot snap = await _cursor.GetUsageAsync(CancellationToken.None);
-            if (_disposed)
-                return;
-            _cursorLastPollAt = DateTimeOffset.UtcNow;
-            _cursorSnap = snap;
-            _cursorIcons.Update(snap);
-            RefreshDetailsIfVisible();
-        }
-        finally
-        {
-            _cursorBusy = false;
-        }
-    }
-
     private async Task RefreshAntigravityAsync(bool force = false)
     {
         if (_antigravityBusy || _disposed || _paused)
@@ -2203,8 +2116,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             return;
         if (_settings.ShowCodex && _codexIcons.ShowNotification(title, body))
             return;
-        if (_settings.ShowCursor && _cursorIcons.ShowNotification(title, body))
-            return;
         if (_settings.ShowAntigravity && _antigravityIcons.ShowNotification(title, body))
             return;
         if (_settings.ShowGrok && _grokIcons.ShowNotification(title, body))
@@ -2265,7 +2176,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             {
                 case "claude" when _settings.ShowClaude: AddWidgetColumns(list, _claudeIcons, _claudeSnap); break;
                 case "codex" when _settings.ShowCodex: AddWidgetColumns(list, _codexIcons, _codexSnap); break;
-                case "cursor" when _settings.ShowCursor: AddWidgetColumns(list, _cursorIcons, _cursorSnap); break;
                 case "antigravity" when _settings.ShowAntigravity: AddWidgetColumns(list, _antigravityIcons, _antigravitySnap); break;
                 case "grok" when _settings.ShowGrok: AddWidgetColumns(list, _grokIcons, _grokSnap); break;
             }
@@ -2320,14 +2230,13 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
 
     private IReadOnlyList<DetailsForm.ProviderSection> BuildDetailsSections()
     {
-        var list = new List<DetailsForm.ProviderSection>(5);
+        var list = new List<DetailsForm.ProviderSection>(4);
         foreach (string id in ProviderIconIds.NormalizeProviderOrder(_settings.ProviderOrder))
         {
             switch (id)
             {
                 case "claude" when _settings.ShowClaude: list.Add(BuildSection("claude", "Claude Code", _claudeIcons, _claudeSnap)); break;
                 case "codex" when _settings.ShowCodex: list.Add(BuildSection("codex", "Codex", _codexIcons, _codexSnap)); break;
-                case "cursor" when _settings.ShowCursor: list.Add(BuildSection("cursor", "Cursor", _cursorIcons, _cursorSnap)); break;
                 case "antigravity" when _settings.ShowAntigravity: list.Add(BuildSection("antigravity", "Antigravity", _antigravityIcons, _antigravitySnap)); break;
                 case "grok" when _settings.ShowGrok: list.Add(BuildSection("grok", "Grok", _grokIcons, _grokSnap)); break;
             }
@@ -2381,7 +2290,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             ProductMcpServer.Stop();
             _claudeTimer.Dispose();
             _codexTimer.Dispose();
-            _cursorTimer.Dispose();
             _antigravityTimer.Dispose();
             _grokTimer.Dispose();
             _updateTimer.Dispose();
@@ -2389,7 +2297,6 @@ public sealed partial class TrayApplicationContext : ApplicationContext, IMcpUsa
             _settingsWatcher?.Dispose();
             _claudeIcons.Dispose();
             _codexIcons.Dispose();
-            _cursorIcons.Dispose();
             _antigravityIcons.Dispose();
             _grokIcons.Dispose();
             _anchor.Visible = false;

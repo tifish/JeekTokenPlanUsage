@@ -56,8 +56,6 @@ internal static class Strings
     public static string DisplaySettings_Cancel => Get(nameof(DisplaySettings_Cancel));
     public static string IconLabel_Session => Get(nameof(IconLabel_Session));
     public static string IconLabel_Weekly => Get(nameof(IconLabel_Weekly));
-    public static string IconLabel_CursorAuto => Get(nameof(IconLabel_CursorAuto));
-    public static string IconLabel_CursorApi => Get(nameof(IconLabel_CursorApi));
     public static string IconLabel_Gemini5h => Get(nameof(IconLabel_Gemini5h));
     public static string IconLabel_GeminiWeekly => Get(nameof(IconLabel_GeminiWeekly));
     public static string IconLabel_ClaudeGpt5h => Get(nameof(IconLabel_ClaudeGpt5h));
@@ -145,13 +143,6 @@ internal static class Strings
     public static string Codex_AuthNotFound => Get(nameof(Codex_AuthNotFound));
     public static string Codex_AuthMissingToken => Get(nameof(Codex_AuthMissingToken));
 
-    public static string Cursor_ReadCredFailed => Get(nameof(Cursor_ReadCredFailed));
-    public static string Cursor_TokenInvalid => Get(nameof(Cursor_TokenInvalid));
-    public static string Cursor_ResponseMissingPlan => Get(nameof(Cursor_ResponseMissingPlan));
-    public static string Cursor_DbNotFound => Get(nameof(Cursor_DbNotFound));
-    public static string Cursor_CredEmpty => Get(nameof(Cursor_CredEmpty));
-    public static string Cursor_ReadCredFailedFormat => Get(nameof(Cursor_ReadCredFailedFormat));
-
     public static string Grok_ReadCredFailed => Get(nameof(Grok_ReadCredFailed));
     public static string Grok_TokenInvalid => Get(nameof(Grok_TokenInvalid));
     public static string Grok_ReadAuthFailedFormat => Get(nameof(Grok_ReadAuthFailedFormat));
@@ -160,11 +151,6 @@ internal static class Strings
     public static string Grok_ResponseMissingConfig => Get(nameof(Grok_ResponseMissingConfig));
     public static string Grok_AuthNotFound => Get(nameof(Grok_AuthNotFound));
     public static string Grok_AuthMissingToken => Get(nameof(Grok_AuthMissingToken));
-
-    public static string Jwt_Invalid => Get(nameof(Jwt_Invalid));
-    public static string Jwt_MissingSub => Get(nameof(Jwt_MissingSub));
-    public static string Jwt_EmptySub => Get(nameof(Jwt_EmptySub));
-    public static string Jwt_ParseFailedFormat => Get(nameof(Jwt_ParseFailedFormat));
 
     public static string Cli_StartFailedFormat => Get(nameof(Cli_StartFailedFormat));
     public static string Cli_TimeoutFormat => Get(nameof(Cli_TimeoutFormat));
@@ -186,9 +172,6 @@ internal static class Strings
     public static string Window_Monthly => Get(nameof(Window_Monthly));
     public static string Window_MonthlySpend => Get(nameof(Window_MonthlySpend));
     public static string Window_MonthlyCreditLimit => Get(nameof(Window_MonthlyCreditLimit));
-    public static string Cursor_WindowAuto => Get(nameof(Cursor_WindowAuto));
-    public static string Cursor_WindowApi => Get(nameof(Cursor_WindowApi));
-    public static string Cursor_WindowOverall => Get(nameof(Cursor_WindowOverall));
 
     public static string Panel_Left => Get(nameof(Panel_Left));
     public static string Panel_ResetsNow => Get(nameof(Panel_ResetsNow));

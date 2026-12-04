@@ -137,7 +137,6 @@ def test_settings_dialog():
     original_enabled = {
         "claude": original_state["showClaude"],
         "codex": original_state["showCodex"],
-        "cursor": original_state["showCursor"],
         "antigravity": original_state["showAntigravity"],
         "grok": original_state["showGrok"],
     }
@@ -157,7 +156,7 @@ def test_settings_dialog():
         icon_options = state()["allowedValues"]["providerIconOptions"]
         assert icon_options["claude"] == ["5h", "7d"]
         assert icon_options["codex"] == ["5h", "7d"]
-        assert icon_options["cursor"] == ["auto", "api"]
+        assert "cursor" not in icon_options
         assert icon_options["antigravity"] == ["gemini_5h", "gemini_7d", "claude_gpt_5h", "claude_gpt_7d"]
         assert icon_options["grok"] == ["7d"]
 
@@ -180,7 +179,6 @@ def test_settings_dialog():
         assert get("Context._settingsForm.ActivePage") == "providers"
         set_value("Context._settingsForm.#Enable_claude.Checked", True)
         set_value("Context._settingsForm.#Enable_codex.Checked", False)
-        set_value("Context._settingsForm.#Enable_cursor.Checked", False)
         set_value("Context._settingsForm.#Enable_antigravity.Checked", True)
         set_value("Context._settingsForm.#Enable_grok.Checked", True)
         invoke("Context._settingsForm.#HideAllIcons.PerformClick")
@@ -242,7 +240,7 @@ def test_settings_dialog():
         assert invoke("Context._grokIcons.IsSlotVisible", "7d") is True
 
         # 2. Verify set_provider_order via Product MCP updates Details/Widget/Usage order.
-        custom_order = ["grok", "antigravity", "claude", "codex", "cursor"]
+        custom_order = ["grok", "antigravity", "claude", "codex"]
         call("ui_action", {"action": "set_provider_order", "providers": custom_order}, "product")
         assert state()["settings"]["providerOrder"] == custom_order
         usage_ids = [p["id"] for p in call("get_usage", {}, "product")["providers"]]
@@ -290,7 +288,6 @@ if __name__ == "__main__":
     for probe in (
         "probe_adapter_installation",
         "probe_startup_shortcut",
-        "probe_dependencies",
         "probe_cli_parsers",
         "probe_cli_isolation",
         "probe_details_panel",

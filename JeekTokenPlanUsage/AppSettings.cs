@@ -20,8 +20,6 @@ internal static class ProviderIconIds
     public const string Claude7d = "7d";
     public const string Codex5h = "5h";
     public const string Codex7d = "7d";
-    public const string CursorAuto = "auto";
-    public const string CursorApi = "api";
     public const string AntigravityGemini5h = "gemini_5h";
     public const string AntigravityGemini7d = "gemini_7d";
     public const string AntigravityClaudeGpt5h = "claude_gpt_5h";
@@ -29,11 +27,10 @@ internal static class ProviderIconIds
     public const string Grok7d = "7d";
 
     public static readonly IReadOnlyList<string> AllProviders =
-        new[] { "claude", "codex", "cursor", "antigravity", "grok" };
+        new[] { "claude", "codex", "antigravity", "grok" };
 
     private static readonly IReadOnlyList<string> ClaudeOptions = new[] { Claude5h, Claude7d };
     private static readonly IReadOnlyList<string> CodexOptions = new[] { Codex5h, Codex7d };
-    private static readonly IReadOnlyList<string> CursorOptions = new[] { CursorAuto, CursorApi };
     private static readonly IReadOnlyList<string> AntigravityOptions = new[]
     {
         AntigravityGemini5h,
@@ -47,7 +44,6 @@ internal static class ProviderIconIds
     {
         "claude" => ClaudeOptions,
         "codex" => CodexOptions,
-        "cursor" => CursorOptions,
         "antigravity" => AntigravityOptions,
         "grok" => GrokOptions,
         _ => throw new ArgumentException($"Unknown provider: {provider}"),
@@ -59,9 +55,7 @@ internal static class ProviderIconIds
         return mode switch
         {
             IconDisplayMode.None => new List<string>(),
-            IconDisplayMode.Single => provider == "cursor"
-                ? new List<string> { CursorApi }
-                : new List<string> { options[0] },
+            IconDisplayMode.Single => new List<string> { options[0] },
             _ => new List<string>(options),
         };
     }
@@ -221,7 +215,6 @@ internal sealed class AppSettings
 
     public bool ShowClaude { get; set; } = true;
     public bool ShowCodex { get; set; } = true;
-    public bool ShowCursor { get; set; } = true;
     public bool ShowAntigravity { get; set; } = true;
     public bool ShowGrok { get; set; } = true;
 
@@ -231,7 +224,6 @@ internal sealed class AppSettings
     /// Specific tray icon ids shown for each enabled provider.
     public List<string> ClaudeIcons { get; set; } = ProviderIconIds.DefaultsFor("claude");
     public List<string> CodexIcons { get; set; } = ProviderIconIds.DefaultsFor("codex");
-    public List<string> CursorIcons { get; set; } = ProviderIconIds.DefaultsFor("cursor");
     public List<string> AntigravityIcons { get; set; } = ProviderIconIds.DefaultsFor("antigravity");
     public List<string> GrokIcons { get; set; } = ProviderIconIds.DefaultsFor("grok");
 
@@ -242,7 +234,7 @@ internal sealed class AppSettings
     /// Base polling interval shared by all providers (minutes). Allowed:
     /// 1, 2, 3, 5, 10. Claude's poll may hit the messages-API fallback which
     /// costs real quota - 1 minute is available but burns quota fast; default
-    /// is 5. Codex / Cursor / Grok endpoints are free, so they just inherit this.
+    /// is 5. Codex / Grok endpoints are free, so they just inherit this.
     public int PollMinutes { get; set; } = 5;
 
     /// UI language override. Empty / null = follow system UI language, with
@@ -345,7 +337,6 @@ internal sealed class AppSettings
     {
         "claude" => ShowClaude,
         "codex" => ShowCodex,
-        "cursor" => ShowCursor,
         "antigravity" => ShowAntigravity,
         "grok" => ShowGrok,
         _ => throw new ArgumentException($"Unknown provider: {provider}"),
@@ -357,7 +348,6 @@ internal sealed class AppSettings
         {
             case "claude": ShowClaude = enabled; break;
             case "codex": ShowCodex = enabled; break;
-            case "cursor": ShowCursor = enabled; break;
             case "antigravity": ShowAntigravity = enabled; break;
             case "grok": ShowGrok = enabled; break;
             default: throw new ArgumentException($"Unknown provider: {provider}");
@@ -368,7 +358,6 @@ internal sealed class AppSettings
     {
         "claude" => ClaudeIcons,
         "codex" => CodexIcons,
-        "cursor" => CursorIcons,
         "antigravity" => AntigravityIcons,
         "grok" => GrokIcons,
         _ => throw new ArgumentException($"Unknown provider: {provider}"),
@@ -381,7 +370,6 @@ internal sealed class AppSettings
         {
             case "claude": ClaudeIcons = normalized; break;
             case "codex": CodexIcons = normalized; break;
-            case "cursor": CursorIcons = normalized; break;
             case "antigravity": AntigravityIcons = normalized; break;
             case "grok": GrokIcons = normalized; break;
             default: throw new ArgumentException($"Unknown provider: {provider}");
@@ -471,7 +459,6 @@ internal sealed class AppSettings
             {
                 ShowClaude = ClaudeUsageProvider.HasLocalCredentials(),
                 ShowCodex = CodexUsageProvider.HasLocalCredentials(),
-                ShowCursor = CursorUsageProvider.HasLocalCredentials(),
                 ShowAntigravity = AntigravityUsageProvider.HasLocalCredentials(),
                 ShowGrok = GrokUsageProvider.HasLocalCredentials(),
             };
@@ -641,7 +628,6 @@ internal sealed class AppSettings
     {
         ShowClaude = roaming.ShowClaude;
         ShowCodex = roaming.ShowCodex;
-        ShowCursor = roaming.ShowCursor;
         ShowAntigravity = roaming.ShowAntigravity;
         ShowGrok = roaming.ShowGrok;
         ProviderOrder = ProviderIconIds.NormalizeProviderOrder(roaming.ProviderOrder);
@@ -649,20 +635,17 @@ internal sealed class AppSettings
         IconDisplayMode fallbackMode = roaming.IconMode ?? IconDisplayMode.Double;
         List<string> claudeIcons = ResolveIcons("claude", roaming.ClaudeIcons, fallbackMode);
         List<string> codexIcons = ResolveIcons("codex", roaming.CodexIcons, fallbackMode);
-        List<string> cursorIcons = ResolveIcons("cursor", roaming.CursorIcons, fallbackMode);
         List<string> antigravityIcons = ResolveIcons("antigravity", roaming.AntigravityIcons, fallbackMode);
         List<string> grokIcons = ResolveIcons("grok", roaming.GrokIcons, fallbackMode);
 
         _legacyIconModeNeedsMigration = roaming.IconMode.HasValue
             || IconListChanged(roaming.ClaudeIcons, claudeIcons)
             || IconListChanged(roaming.CodexIcons, codexIcons)
-            || IconListChanged(roaming.CursorIcons, cursorIcons)
             || IconListChanged(roaming.AntigravityIcons, antigravityIcons)
             || IconListChanged(roaming.GrokIcons, grokIcons);
 
         ClaudeIcons = claudeIcons;
         CodexIcons = codexIcons;
-        CursorIcons = cursorIcons;
         AntigravityIcons = antigravityIcons;
         GrokIcons = grokIcons;
 
@@ -689,7 +672,6 @@ internal sealed class AppSettings
         IconDisplayMode fallbackMode = roaming.IconMode ?? IconDisplayMode.Double;
         roaming.ClaudeIcons = ResolveIcons("claude", roaming.ClaudeIcons, fallbackMode);
         roaming.CodexIcons = ResolveIcons("codex", roaming.CodexIcons, fallbackMode);
-        roaming.CursorIcons = ResolveIcons("cursor", roaming.CursorIcons, fallbackMode);
         roaming.AntigravityIcons = ResolveIcons("antigravity", roaming.AntigravityIcons, fallbackMode);
         roaming.GrokIcons = ResolveIcons("grok", roaming.GrokIcons, fallbackMode);
         roaming.IconMode = null;
@@ -792,14 +774,12 @@ internal sealed class AppSettings
     {
         public bool ShowClaude { get; set; } = true;
         public bool ShowCodex { get; set; } = true;
-        public bool ShowCursor { get; set; } = true;
         public bool ShowAntigravity { get; set; } = true;
         public bool ShowGrok { get; set; } = true;
         public List<string>? ProviderOrder { get; set; }
 
         public List<string>? ClaudeIcons { get; set; }
         public List<string>? CodexIcons { get; set; }
-        public List<string>? CursorIcons { get; set; }
         public List<string>? AntigravityIcons { get; set; }
         public List<string>? GrokIcons { get; set; }
 
@@ -818,13 +798,11 @@ internal sealed class AppSettings
         {
             ShowClaude = settings.ShowClaude,
             ShowCodex = settings.ShowCodex,
-            ShowCursor = settings.ShowCursor,
             ShowAntigravity = settings.ShowAntigravity,
             ShowGrok = settings.ShowGrok,
             ProviderOrder = ProviderIconIds.NormalizeProviderOrder(settings.ProviderOrder),
             ClaudeIcons = ProviderIconIds.Normalize("claude", settings.ClaudeIcons),
             CodexIcons = ProviderIconIds.Normalize("codex", settings.CodexIcons),
-            CursorIcons = ProviderIconIds.Normalize("cursor", settings.CursorIcons),
             AntigravityIcons = ProviderIconIds.Normalize("antigravity", settings.AntigravityIcons),
             GrokIcons = ProviderIconIds.Normalize("grok", settings.GrokIcons),
             IconMode = null,
