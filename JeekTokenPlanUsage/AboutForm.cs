@@ -45,7 +45,9 @@ internal sealed class AboutForm : Form
             AutoSize = true,
             Text = build > 0
                 ? string.Format(Strings.About_VersionFormat, build)
-                : Strings.About_DevBuild,
+                : string.IsNullOrEmpty(AutoUpdate.BuildTimeText)
+                    ? Strings.About_DevBuild
+                    : $"{Strings.About_DevBuild} ({AutoUpdate.BuildTimeText})",
             ForeColor = SystemColors.GrayText,
             Margin = new Padding(0, 0, 0, 10),
         };

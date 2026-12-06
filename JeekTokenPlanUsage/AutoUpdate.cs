@@ -1,22 +1,28 @@
-using JeekTools;
+using System.Reflection;
+using JeekTools.Update;
 
 namespace JeekTokenPlanUsage;
 
-/// Thin app-side wrapper over JeekTools.AutoUpdater. Version identity is the
-/// total git commit count on main — CI runs `dotnet build -c Release /p:Version=<count>`
-/// which stamps AssemblyVersion.Major, and the `latest_release` release carries
-/// a version.txt with the same integer. The updater compares the two, downloads
-/// and stages the zip in-app (mirror racing, speed cutover, verification), then
-/// AutoUpdate.ps1 swaps the files after the app exits.
+public enum UpdateCheckOutcome
+{
+    Available,
+    UpToDate,
+    Failed,
+}
+
+/// Unified auto-update wrapper over JeekTools.Update.AppUpdateClient:
+/// single-integer Git commit count version (0 = dev), fixed CNB + GitHub `latest` channel,
+/// and EXE `--apply-update` self-replacement.
 public static class AutoUpdate
 {
     public const string RepoUrl = "https://github.com/tifish/JeekTokenPlanUsage";
+    public const string GitHubRepo = "tifish/JeekTokenPlanUsage";
+    public const string CnbRepo = "tifish-dev/JeekTokenPlanUsage";
+    public const string ReleaseTag = "latest";
+    public const string ManifestFileName = "latest.json";
+    public const string PackageFileName = "JeekTokenPlanUsage-win-x64.zip";
 
-    public const string ReleaseZipUrl =
-        "https://github.com/tifish/JeekTokenPlanUsage/releases/download/latest_release/JeekTokenPlanUsage.zip";
-
-    public const string VersionTxtUrl =
-        "https://github.com/tifish/JeekTokenPlanUsage/releases/download/latest_release/version.txt";
+    private static readonly string[] PreservedDirectories = ["config/", "logs/"];
 
     private static readonly bool IsDebugBuild =
 #if DEBUG
@@ -25,40 +31,137 @@ public static class AutoUpdate
         false;
 #endif
 
-    private static readonly AutoUpdater Updater = new(new AutoUpdaterOptions
+    public static string UpdateRoot { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "JeekTokenPlanUsage",
+        "Update");
+
+    public static string PreferredSourceCachePath { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "JeekTokenPlanUsage",
+        "update-source.json");
+
+    private static readonly IReadOnlyList<UpdateSource> DefaultSources = UpdateSources.ForGitHubAndCnb(
+        githubRepo: GitHubRepo,
+        cnbRepo: CnbRepo,
+        releaseTag: ReleaseTag,
+        manifestFileName: ManifestFileName,
+        packageFileName: PackageFileName);
+
+    private static readonly AppUpdateClient Client = new(new UpdateOptions
     {
+        Sources = DefaultSources,
         AppExeName = "JeekTokenPlanUsage.exe",
-        ReleaseZipUrl = ReleaseZipUrl,
-        VersionTxtUrl = VersionTxtUrl,
-        UpdateRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "JeekTokenPlanUsage", "Update"),
-        UserAgent = "JeekTokenPlanUsage-Updater/1.0",
-        // Debug builds never self-update. Release dev builds are additionally
-        // protected by the version sentinel: csproj bakes 0.0.0.0 unless CI
-        // overrides it, and 0 < MinimumValidLocalVersion.
+        StagingRoot = UpdateRoot,
+        PreferredSourceCachePath = PreferredSourceCachePath,
+        UserAgent = $"JeekTokenPlanUsage/{LocalBuild}",
         Disabled = IsDebugBuild,
-        MinimumValidLocalVersion = 1,
     });
 
-    /// The local build identity (git commit count baked into AssemblyVersion.Major).
-    /// 0 for a local dev build that didn't pass through CI. Shown in the About box.
-    public static int LocalBuild => Updater.GetLocalVersion();
+    private static UpdateCheckResult? _lastCheck;
 
-    public static int LocalCommitCount => Updater.LocalVersion;
-    public static int RemoteCommitCount => Updater.RemoteVersion;
+    public static int LocalBuild { get; } = UpdateVersion.ReadEntryAssemblyMajor();
+    public static int LocalCommitCount => LocalBuild;
+    public static int RemoteCommitCount { get; private set; }
+    public static string FailureReason { get; private set; } = "";
+    public static DateTimeOffset? BuildTime { get; } = UpdateVersion.ReadBuildTime(Assembly.GetEntryAssembly());
+    public static string? BuildTimeText { get; } = UpdateVersion.FormatBuildTime(BuildTime);
+    public static string DisplayVersion { get; } = UpdateVersion.FormatVersionDisplay(LocalBuild, BuildTime);
+    public static bool IsDevBuild => UpdateVersion.IsDevVersion(LocalBuild);
 
-    /// Short English description of why the most recent check or install step
-    /// failed. Mirrors AutoUpdater.FailureReason.
-    public static string FailureReason => Updater.FailureReason;
+    public static bool IsUpdatePayloadFile(string relativePath)
+    {
+        var normalized = relativePath.Replace('\\', '/').TrimStart('/');
+        foreach (var prefix in PreservedDirectories)
+        {
+            if (normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
 
-    /// Checks version.txt across mirrors and reports whether a newer release
-    /// exists. Never throws; failures come back as UpdateCheckOutcome.Failed.
-    public static Task<UpdateCheckOutcome> HasUpdateAsync() => Updater.HasUpdateAsync();
+        return true;
+    }
 
-    public static string UpdateRoot => Updater.UpdateRoot;
+    public static void CleanUp() => Client.CleanUp(AppContext.BaseDirectory);
 
-    public static Task<string?> DownloadAsync(bool disableMirror) =>
-        Updater.DownloadAndStageAsync(disableMirror ? [ReleaseZipUrl] : null);
+    public static async Task<UpdateCheckOutcome> HasUpdateAsync(CancellationToken cancellationToken = default)
+    {
+        FailureReason = "";
+        if (IsDebugBuild)
+            return UpdateCheckOutcome.UpToDate;
 
-    public static bool LaunchInstall(string package) => Updater.LaunchInstall(package);
+        try
+        {
+            var result = await Client.CheckAsync(allowDevCheck: false, cancellationToken).ConfigureAwait(false);
+            _lastCheck = result;
+            if (result is null)
+            {
+                RemoteCommitCount = LocalBuild;
+                return UpdateCheckOutcome.UpToDate;
+            }
+
+            RemoteCommitCount = result.Manifest.Version;
+            return UpdateCheckOutcome.Available;
+        }
+        catch (Exception ex)
+        {
+            FailureReason = ex.Message;
+            return UpdateCheckOutcome.Failed;
+        }
+    }
+
+    public static async Task<string?> DownloadAsync(bool disableMirror, CancellationToken cancellationToken = default)
+    {
+        FailureReason = "";
+        if (_lastCheck is not { } check)
+        {
+            FailureReason = "No update check result available.";
+            return null;
+        }
+
+        try
+        {
+            if (disableMirror)
+            {
+                var githubOnly = check.Sources
+                    .Where(s => string.Equals(s.Name, UpdateSources.GitHubName, StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                if (githubOnly.Length > 0)
+                    check = check with { Sources = githubOnly };
+            }
+
+            var (stagedExe, _) = await Client.DownloadAndStageAsync(check, progress: null, cancellationToken).ConfigureAwait(false);
+            return stagedExe;
+        }
+        catch (Exception ex)
+        {
+            FailureReason = ex.Message;
+            return null;
+        }
+    }
+
+    public static bool LaunchInstall(string stagedExePath)
+    {
+        if (IsDebugBuild)
+        {
+            FailureReason = "Auto-update install is disabled in Debug builds.";
+            return false;
+        }
+
+        try
+        {
+            if (!SelfUpdateApplier.IsDirectoryWritable(AppContext.BaseDirectory))
+            {
+                FailureReason = $"Program directory is not writable: {AppContext.BaseDirectory}";
+                return false;
+            }
+
+            Client.LaunchApplyUpdate(stagedExePath, AppContext.BaseDirectory);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            FailureReason = ex.Message;
+            return false;
+        }
+    }
 }

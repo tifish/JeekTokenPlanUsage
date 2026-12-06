@@ -1,5 +1,6 @@
 using System.Globalization;
 using JeekTools;
+using JeekTools.Update;
 
 namespace JeekTokenPlanUsage;
 
@@ -8,11 +9,23 @@ internal static class Program
     public static CultureInfo SystemUiCulture { get; private set; } = CultureInfo.CurrentUICulture;
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (SelfUpdateApplier.TryHandleApplyUpdate(
+                args,
+                out var applyExitCode,
+                isPayloadFile: AutoUpdate.IsUpdatePayloadFile,
+                targetExeName: "JeekTokenPlanUsage.exe"))
+        {
+            Environment.ExitCode = applyExitCode;
+            return;
+        }
+
         using var mutex = new Mutex(initiallyOwned: true, AppInstance.MutexName, out var createdNew);
         if (!createdNew)
             return;
+
+        AutoUpdate.CleanUp();
 
         ConfigureLogging();
         McpAdapterInstaller.Start();
