@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using JeekTools;
 using Microsoft.Win32;
 
 namespace JeekTokenPlanUsage;
@@ -7,7 +7,8 @@ internal static class StartupRegistration
 {
     private const string LegacyRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AppName = "JeekTokenPlanUsage";
-    private static string Executable => Environment.ProcessPath ?? Application.ExecutablePath;
+    private static string Executable =>
+        Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "JeekTokenPlanUsage.exe");
     private static string ShortcutPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.Startup), AppName + ".lnk");
 
@@ -40,43 +41,23 @@ internal static class StartupRegistration
     internal static bool PointsToExecutable(string path, string executable)
     {
         if (!File.Exists(path)) return false;
-        object? shell = null;
-        object? shortcut = null;
         try
         {
-            shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!);
-            shortcut = ((dynamic)shell!).CreateShortcut(path);
-            return string.Equals((string)((dynamic)shortcut).TargetPath, executable, StringComparison.OrdinalIgnoreCase);
+            ShellLinkTarget target = ShellLinkHelper.Resolve(path);
+            return string.Equals(target.TargetPath, executable, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex)
         {
             Log.Warn($"Could not read startup shortcut: {ex.Message}");
             return false;
         }
-        finally
-        {
-            if (shortcut is not null) Marshal.FinalReleaseComObject(shortcut);
-            if (shell is not null) Marshal.FinalReleaseComObject(shell);
-        }
     }
 
     internal static void WriteShortcut(string path, string executable)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        object? shell = null;
-        object? shortcut = null;
-        try
-        {
-            shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!);
-            shortcut = ((dynamic)shell!).CreateShortcut(path);
-            ((dynamic)shortcut).TargetPath = executable;
-            ((dynamic)shortcut).WorkingDirectory = Path.GetDirectoryName(executable);
-            ((dynamic)shortcut).Save();
-        }
-        finally
-        {
-            if (shortcut is not null) Marshal.FinalReleaseComObject(shortcut);
-            if (shell is not null) Marshal.FinalReleaseComObject(shell);
-        }
+        ShellLinkHelper.Create(
+            lnkPath: path,
+            targetPath: executable,
+            workingDirectory: Path.GetDirectoryName(executable));
     }
 }

@@ -1,28 +1,101 @@
-using System.Drawing.Drawing2D;
-using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using Avalonia.Media;
+using SkiaSharp;
 
 namespace JeekTokenPlanUsage;
+
+/// Owned Win32 HICON handle produced by <see cref="IconRenderer"/>.
+public sealed class NativeIcon : IDisposable
+{
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr handle);
+
+    private IntPtr _handle;
+
+    public NativeIcon(IntPtr handle)
+    {
+        _handle = handle;
+    }
+
+    public IntPtr Handle => _handle;
+
+    public void Dispose()
+    {
+        IntPtr h = Interlocked.Exchange(ref _handle, IntPtr.Zero);
+        if (h != IntPtr.Zero)
+            DestroyIcon(h);
+    }
+}
 
 /// Renders a tray icon as a colored rounded badge whose border color identifies
 /// the provider + window, with a large white remaining-quota percentage number.
 /// When remaining quota is low (<= 20%) the number turns amber as a warning.
+/// Uses SkiaSharp + Win32 CreateIconIndirect (zero System.Drawing dependency).
 public static class IconRenderer
 {
     private const int Size = 48;
     private const int LowRemainingWarnThreshold = 20;
-
     private const float FrameThickness = 5f;
 
-    private static readonly Color NumberBackground = Color.FromArgb(255, 0, 0, 0);
-    private static readonly Color White = Color.FromArgb(255, 255, 255);
-    private static readonly Color WarnAmber = Color.FromArgb(255, 214, 10);
-    private static readonly Color PauseBadgeBackground = Color.FromArgb(230, 0, 0, 0);
-    private static readonly Color PauseBadgeFrame = Color.FromArgb(210, 255, 255, 255);
+    private static readonly SKColor NumberBackground = new(0, 0, 0, 255);
+    private static readonly SKColor White = new(255, 255, 255, 255);
+    private static readonly SKColor WarnAmber = new(255, 214, 10, 255);
+    private static readonly SKColor PauseBadgeBackground = new(0, 0, 0, 230);
+    private static readonly SKColor PauseBadgeFrame = new(255, 255, 255, 210);
+
+    private const float GlyphEm = 64f;
+    private static readonly SKRect NumberArea = new(6, 6, Size - 6, Size - 6);
+    private static readonly SKTypeface BoldTypeface =
+        SKTypeface.FromFamilyName("Segoe UI", SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright)
+        ?? SKTypeface.Default;
+    private static readonly float NumberScale = ComputeReferenceScale();
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ICONINFO
+    {
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public int biSize;
+        public int biWidth;
+        public int biHeight;
+        public short biPlanes;
+        public short biBitCount;
+        public int biCompression;
+        public int biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public int biClrUsed;
+        public int biClrImportant;
+    }
 
     [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern IntPtr CreateDIBSection(
+        IntPtr hdc,
+        ref BITMAPINFOHEADER pbmi,
+        uint iUsage,
+        out IntPtr ppvBits,
+        IntPtr hSection,
+        uint dwOffset);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    private static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
+
+    [DllImport("gdi32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(IntPtr handle);
+    private static extern bool DeleteObject(IntPtr hObject);
 
     /// Formats a remaining-quota percentage for the tray badge and determines
     /// whether the low-remaining amber warning applies.
@@ -38,10 +111,10 @@ public static class IconRenderer
         return (value.ToString(), value <= LowRemainingWarnThreshold);
     }
 
-    /// Builds an icon whose colored frame identifies the provider/window; the interior
-    /// is dark and the remaining-quota percentage is drawn white (or amber when <= 20%
-    /// remains) so it stays legible. The caller owns the returned Icon and must dispose it.
-    public static Icon Render(
+    /// Builds a Win32 HICON whose colored frame identifies the provider/window;
+    /// the interior is dark and the remaining-quota percentage is drawn white
+    /// (or amber when <= 20% remains). Caller owns the returned NativeIcon.
+    public static NativeIcon Render(
         Color frameColor,
         double? remainingPercent,
         bool isError,
@@ -49,128 +122,166 @@ public static class IconRenderer
         bool isPaused = false)
     {
         (string text, bool isWarn) = FormatRemainingBadge(remainingPercent, isError, placeholder);
-        Color textColor = isWarn ? WarnAmber : White;
+        SKColor textColor = isWarn ? WarnAmber : White;
+        SKColor skFrame = new(frameColor.R, frameColor.G, frameColor.B, frameColor.A);
 
-        using var bmp = new Bitmap(Size, Size);
-        using (Graphics g = Graphics.FromImage(bmp))
+        var info = new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var bmp = new SKBitmap(info);
+        using (var canvas = new SKCanvas(bmp))
         {
-            g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-
-            DrawNumberBackground(g);
-            DrawFrame(g, frameColor);
-            DrawNumber(g, text, textColor);
+            canvas.Clear(SKColors.Transparent);
+            DrawNumberBackground(canvas);
+            DrawFrame(canvas, skFrame);
+            DrawNumber(canvas, text, textColor);
             if (isPaused)
-                DrawPauseBadge(g);
+                DrawPauseBadge(canvas);
+            canvas.Flush();
         }
 
-        IntPtr hIcon = bmp.GetHicon();
-        try
-        {
-            using var tmp = Icon.FromHandle(hIcon);
-            return (Icon)tmp.Clone();
-        }
-        finally
-        {
-            DestroyIcon(hIcon);
-        }
+        return CreateNativeIcon(bmp);
     }
 
-    private static void DrawFrame(Graphics g, Color color)
-    {
-        float inset = FrameThickness / 2f;
-        using GraphicsPath path = RoundedRect(
-            new RectangleF(inset, inset, Size - FrameThickness, Size - FrameThickness), Size * 0.22f);
-        using var pen = new Pen(color, FrameThickness) { LineJoin = LineJoin.Round };
-        g.DrawPath(pen, path);
-    }
-
-    private static void DrawNumberBackground(Graphics g)
+    private static void DrawNumberBackground(SKCanvas canvas)
     {
         float inset = FrameThickness;
-        using GraphicsPath path = RoundedRect(
-            new RectangleF(inset, inset, Size - inset * 2, Size - inset * 2), Size * 0.16f);
-        using var brush = new SolidBrush(NumberBackground);
-        g.FillPath(brush, path);
+        var rect = new SKRect(inset, inset, Size - inset, Size - inset);
+        float radius = Size * 0.16f;
+        using var paint = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            Color = NumberBackground,
+        };
+        canvas.DrawRoundRect(rect, radius, radius, paint);
     }
 
-    private static void DrawPauseBadge(Graphics g)
+    private static void DrawFrame(SKCanvas canvas, SKColor color)
+    {
+        float inset = FrameThickness / 2f;
+        var rect = new SKRect(inset, inset, Size - inset, Size - inset);
+        float radius = Size * 0.22f;
+        using var paint = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = FrameThickness,
+            StrokeJoin = SKStrokeJoin.Round,
+            Color = color,
+        };
+        canvas.DrawRoundRect(rect, radius, radius, paint);
+    }
+
+    private static void DrawPauseBadge(SKCanvas canvas)
     {
         const float badgeSize = 18f;
-        RectangleF badge = new(Size - badgeSize - 2f, 2f, badgeSize, badgeSize);
-        using var badgeBrush = new SolidBrush(PauseBadgeBackground);
-        using var badgePen = new Pen(PauseBadgeFrame, 1.4f);
-        g.FillEllipse(badgeBrush, badge);
-        g.DrawEllipse(badgePen, badge);
+        float left = Size - badgeSize - 2f;
+        float top = 2f;
+        float cx = left + badgeSize / 2f;
+        float cy = top + badgeSize / 2f;
+        float r = badgeSize / 2f;
+
+        using (var fill = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill, Color = PauseBadgeBackground })
+            canvas.DrawCircle(cx, cy, r, fill);
+        using (var stroke = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.4f, Color = PauseBadgeFrame })
+            canvas.DrawCircle(cx, cy, r, stroke);
 
         const float barWidth = 3.3f;
         const float barHeight = 9.8f;
         const float gap = 3.2f;
-        float x = badge.X + (badge.Width - barWidth * 2f - gap) / 2f;
-        float y = badge.Y + (badge.Height - barHeight) / 2f;
-        using var barBrush = new SolidBrush(White);
-        using GraphicsPath left = RoundedRect(new RectangleF(x, y, barWidth, barHeight), 1.3f);
-        using GraphicsPath right = RoundedRect(new RectangleF(x + barWidth + gap, y, barWidth, barHeight), 1.3f);
-        g.FillPath(barBrush, left);
-        g.FillPath(barBrush, right);
+        float x = left + (badgeSize - barWidth * 2f - gap) / 2f;
+        float y = top + (badgeSize - barHeight) / 2f;
+        using var barPaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill, Color = White };
+        canvas.DrawRoundRect(new SKRect(x, y, x + barWidth, y + barHeight), 1.3f, 1.3f, barPaint);
+        canvas.DrawRoundRect(new SKRect(x + barWidth + gap, y, x + barWidth * 2f + gap, y + barHeight), 1.3f, 1.3f, barPaint);
     }
 
-    private const float GlyphEm = 64f;
-    private static readonly RectangleF NumberArea = new(6, 6, Size - 12, Size - 12);
-
-    // A single scale shared by all icons so digits have a consistent height regardless
-    // of how many there are. Sized so a two-digit number fits the area.
-    private static readonly float NumberScale = ComputeReferenceScale();
-
-    // Draws the number as a scaled glyph path so the digits fill the icon area,
-    // rather than via DrawString (whose line-height padding leaves the glyph small).
-    private static void DrawNumber(Graphics g, string text, Color color)
+    private static void DrawNumber(SKCanvas canvas, string text, SKColor color)
     {
-        using var family = new FontFamily("Segoe UI");
-        using var path = new GraphicsPath();
-        path.AddString(text, family, (int)FontStyle.Bold, GlyphEm, PointF.Empty, StringFormat.GenericTypographic);
+        using var font = new SKFont(BoldTypeface, GlyphEm) { Edging = SKFontEdging.Antialias };
+        using SKPath? path = font.GetTextPath(text, new SKPoint(0, 0));
+        if (path is null)
+            return;
 
-        RectangleF b = path.GetBounds();
+        SKRect b = path.TightBounds;
         if (b.Width <= 0 || b.Height <= 0)
             return;
 
-        // Use the shared scale; only shrink further if an unusually wide string overflows.
         float scale = NumberScale;
         if (b.Width * scale > NumberArea.Width)
             scale = NumberArea.Width / b.Width;
 
-        using var m = new Matrix();
-        m.Translate(
-            NumberArea.X + (NumberArea.Width - b.Width * scale) / 2f,
-            NumberArea.Y + (NumberArea.Height - b.Height * scale) / 2f);
-        m.Scale(scale, scale);
-        m.Translate(-b.X, -b.Y);
-        path.Transform(m);
+        float dx = NumberArea.Left + (NumberArea.Width - b.Width * scale) / 2f;
+        float dy = NumberArea.Top + (NumberArea.Height - b.Height * scale) / 2f;
 
-        using var brush = new SolidBrush(color);
-        g.FillPath(brush, path);
+        canvas.Save();
+        canvas.Translate(dx, dy);
+        canvas.Scale(scale, scale);
+        canvas.Translate(-b.Left, -b.Top);
+        using var paint = new SKPaint
+        {
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill,
+            Color = color,
+        };
+        canvas.DrawPath(path, paint);
+        canvas.Restore();
     }
 
     private static float ComputeReferenceScale()
     {
-        using var family = new FontFamily("Segoe UI");
-        using var path = new GraphicsPath();
-        path.AddString("88", family, (int)FontStyle.Bold, GlyphEm, PointF.Empty, StringFormat.GenericTypographic);
-        RectangleF b = path.GetBounds();
+        using var font = new SKFont(BoldTypeface, GlyphEm);
+        using SKPath? path = font.GetTextPath("88", new SKPoint(0, 0));
+        if (path is null)
+            return 0.5f;
+        SKRect b = path.TightBounds;
+        if (b.Width <= 0 || b.Height <= 0)
+            return 0.5f;
         return Math.Min(NumberArea.Width / b.Width, NumberArea.Height / b.Height);
     }
 
-    private static GraphicsPath RoundedRect(RectangleF r, float radius)
+    private static unsafe NativeIcon CreateNativeIcon(SKBitmap bmp)
     {
-        float d = radius * 2;
-        var path = new GraphicsPath();
-        path.AddArc(r.X, r.Y, d, d, 180, 90);
-        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        return path;
+        int w = bmp.Width;
+        int h = bmp.Height;
+
+        var bmi = new BITMAPINFOHEADER
+        {
+            biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
+            biWidth = w,
+            biHeight = -h, // top-down DIB matching Skia's row order
+            biPlanes = 1,
+            biBitCount = 32,
+            biCompression = 0, // BI_RGB
+        };
+
+        IntPtr hColor = CreateDIBSection(IntPtr.Zero, ref bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
+        if (hColor == IntPtr.Zero || bits == IntPtr.Zero)
+            throw new InvalidOperationException("CreateDIBSection failed while creating tray icon.");
+
+        IntPtr hMask = IntPtr.Zero;
+        try
+        {
+            long byteCount = (long)w * h * 4;
+            Buffer.MemoryCopy((void*)bmp.GetPixels(), (void*)bits, byteCount, byteCount);
+
+            hMask = CreateBitmap(w, h, 1, 1, IntPtr.Zero);
+            var iconInfo = new ICONINFO
+            {
+                fIcon = true,
+                hbmColor = hColor,
+                hbmMask = hMask,
+            };
+
+            IntPtr hIcon = CreateIconIndirect(ref iconInfo);
+            if (hIcon == IntPtr.Zero)
+                throw new InvalidOperationException("CreateIconIndirect failed while creating tray icon.");
+            return new NativeIcon(hIcon);
+        }
+        finally
+        {
+            if (hMask != IntPtr.Zero)
+                DeleteObject(hMask);
+            DeleteObject(hColor);
+        }
     }
 }

@@ -4,10 +4,10 @@ using System.Text;
 using System.Text.Json.Nodes;
 using JeekTokenPlanUsage;
 
-// JeekTokenPlanUsage MCP stdio adapter.
+// JeekTokenPlanUsage unified MCP stdio adapter.
 //
-// Agents launch the fixed per-user copy. Debug launchers pass --app so routing
-// follows the requested worktree, independent of this executable location.
+// Agents launch JeekTokenPlanUsageMcp.exe (or the fixed per-user copy).
+// Debug launchers may pass --app to target a specific worktree instance.
 
 var options = AdapterOptions.Parse(args);
 
@@ -43,9 +43,6 @@ async Task HandleAsync(JsonNode message)
     var method = envelope?["method"]?.GetValue<string>();
     var id = envelope?["id"]?.DeepClone();
 
-    // Only a real tool call is worth starting the GUI for: MCP clients open
-    // stdio servers when a session begins, and popping the tray app on every
-    // session start would be rude.
     var mayLaunch = options.AutoLaunch && method == "tools/call";
 
     string? response;
@@ -65,9 +62,6 @@ async Task HandleAsync(JsonNode message)
         await stdout.WriteLineAsync(response).ConfigureAwait(false);
 }
 
-// The app is unreachable. Keep the session usable instead of failing the
-// handshake: the client stays connected, and only real tool calls report why
-// nothing happened.
 JsonNode OfflineResponse(string? method, JsonNode? id, string reason) => method switch
 {
     "initialize" => AdapterText.RpcResult(id, new JsonObject
@@ -82,7 +76,7 @@ JsonNode OfflineResponse(string? method, JsonNode? id, string reason) => method 
         },
     }),
     "ping" => AdapterText.RpcResult(id, new JsonObject()),
-    "tools/list" => AdapterText.RpcResult(id, new JsonObject { ["tools"] = new JsonArray() }),
+    "tools/list" => AdapterText.RpcResult(id, new JsonObject { ["tools"] = AppMcpContract.BuildToolList() }),
     "tools/call" => AdapterText.RpcResult(id, new JsonObject
     {
         ["content"] = new JsonArray(new JsonObject
@@ -96,7 +90,6 @@ JsonNode OfflineResponse(string? method, JsonNode? id, string reason) => method 
     _ => AdapterText.RpcError(id, -32601, $"Method not available while JeekTokenPlanUsage is closed: {method}"),
 };
 
-/// <summary>JSON-RPC helpers and the encoding shared by both ends of the adapter.</summary>
 internal static class AdapterText
 {
     internal static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
@@ -115,29 +108,23 @@ internal static class AdapterText
         new() { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject { ["code"] = code, ["message"] = message } };
 }
 
-/// <summary>Command line of the adapter.</summary>
 internal sealed record AdapterOptions(
     IReadOnlyList<string> PipeNames,
-    string Surface,
     bool AutoLaunch,
     string AppPath)
 {
-    public string ServerName => IsDebugSurface
-        ? "jeek-token-plan-usage-debug"
-        : "jeek-token-plan-usage";
-
-    public bool IsDebugSurface => Surface.Equals("debug", StringComparison.OrdinalIgnoreCase);
+    public string ServerName => "jeek-token-plan-usage";
 
     public string DescribePipes() =>
         string.Join(" or ", PipeNames.Select(name => $@"\\.\pipe\{name}"));
 
     public static AdapterOptions Parse(string[] args)
     {
-        var surface = "product";
         string? pipe = null;
         string? instance = null;
         string? appPath = null;
         bool? launch = null;
+        bool explicitDebugHint = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -145,7 +132,9 @@ internal sealed record AdapterOptions(
             switch (args[i])
             {
                 case "--surface" when value is not null:
-                    surface = value;
+                    // Accepted for backwards compatibility; there is a single unified surface.
+                    if (value.Equals("debug", StringComparison.OrdinalIgnoreCase))
+                        explicitDebugHint = true;
                     i++;
                     break;
                 case "--pipe" when value is not null:
@@ -177,9 +166,6 @@ internal sealed record AdapterOptions(
         appPath = Path.GetFullPath(appPath);
         baseDirectory = Path.GetDirectoryName(appPath)!;
 
-        // Release registers the bare pipe name, Debug suffixes the folder hash,
-        // and the adapter cannot tell which build sits next to it — so try the
-        // specific name first and fall back to the bare one.
         List<string> pipes;
         if (pipe is { Length: > 0 })
         {
@@ -187,32 +173,24 @@ internal sealed record AdapterOptions(
         }
         else
         {
-            var derived = McpPipeNames.Resolve(surface, instance ?? McpPipeNames.InstanceId(baseDirectory));
-            var bare = McpPipeNames.Resolve(surface, null);
-            pipes = surface.Equals("debug", StringComparison.OrdinalIgnoreCase) || derived == bare
-                ? [derived] : [derived, bare];
+            var derived = McpPipeNames.Resolve(instance ?? McpPipeNames.InstanceId(baseDirectory));
+            var bare = McpPipeNames.PipeBase;
+            pipes = explicitDebugHint || derived == bare
+                ? [derived]
+                : [derived, bare];
         }
 
-        // Debug worktrees are driven by a developer who already has the app
-        // open; only the product surface starts it on demand.
-        launch ??= !surface.Equals("debug", StringComparison.OrdinalIgnoreCase);
-
-        return new AdapterOptions(pipes, surface, launch.Value, appPath);
+        launch ??= !explicitDebugHint;
+        return new AdapterOptions(pipes, launch.Value, appPath);
     }
 }
 
-/// <summary>Lazily connected, self-healing named pipe client.</summary>
 internal sealed class PipeConnection(AdapterOptions options) : IDisposable
 {
     private NamedPipeClientStream? _pipe;
     private StreamReader? _reader;
     private StreamWriter? _writer;
 
-    /// <summary>
-    /// Forwards one message and returns the matching response line, or null when
-    /// the message was a notification. Retries once on a broken pipe so an app
-    /// restart does not end the agent's session.
-    /// </summary>
     public async Task<string?> SendAsync(JsonNode message, bool expectsResponse, bool mayLaunch)
     {
         var payload = message.ToJsonString();
@@ -225,8 +203,6 @@ internal sealed class PipeConnection(AdapterOptions options) : IDisposable
                 if (!expectsResponse)
                     return null;
 
-                // Skip server-initiated notifications so they cannot be mistaken
-                // for the reply to this request (the pipe is duplex).
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
                     if (line.Length == 0)
@@ -259,7 +235,6 @@ internal sealed class PipeConnection(AdapterOptions options) : IDisposable
         catch (Exception) when (mayLaunch)
         {
             LaunchApp();
-            // The tray app has to start and register the pipe.
             await OpenAsync(30000).ConfigureAwait(false);
         }
 
@@ -308,9 +283,9 @@ internal sealed class PipeConnection(AdapterOptions options) : IDisposable
 
     private void Reset()
     {
-        try { _reader?.Dispose(); } catch { /* torn down */ }
-        try { _writer?.Dispose(); } catch { /* torn down */ }
-        try { _pipe?.Dispose(); } catch { /* torn down */ }
+        try { _reader?.Dispose(); } catch { }
+        try { _writer?.Dispose(); } catch { }
+        try { _pipe?.Dispose(); } catch { }
         _reader = null;
         _writer = null;
         _pipe = null;

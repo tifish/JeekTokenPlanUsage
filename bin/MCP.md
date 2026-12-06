@@ -52,18 +52,18 @@ Product auto-launch defaults to `%LocalAppData%\Programs\JeekTokenPlanUsage`. It
 while the app is closed (the session stays usable) and reconnects on its own
 after an app restart.
 
-## Surfaces
+## Unified Surface
 
-Two independent endpoints share the transport but never share tools:
+Both Debug and Release builds expose the same AOT-safe MCP surface over `JeekTokenPlanUsage.Mcp` (bare pipe name in Release; suffixed with a 12-hex hash of the executable directory in Debug so parallel worktrees stay isolated). `--surface` is accepted for backwards compatibility and ignored.
 
-- **Product** (`JeekTokenPlanUsage.Mcp`): the app's features for a user's
-  agent. Listens in every build.
-- **Debug** (`JeekTokenPlanUsage.Mcp.Debug`): object-graph access for
-  development. Only listens in Debug builds. Debug builds suffix both pipe
-  names with a 12-hex hash of the executable directory so parallel worktrees
-  stay isolated.
+## Tools
 
-## Product Tools
+- `describe` — running instance overview (version, pipe, PID, theme, open windows, log file).
+- `get_usage` / `refresh_usage` — cached or refreshed usage snapshots for Claude, Codex, Antigravity, and Grok.
+- `get_ui_state` / `ui_action` — UI state inspection and tray-menu-equivalent automation actions.
+- `visual_tree` / `screenshot` — Avalonia visual tree dump and PNG rendering of `details`, `settings`, `about`, `confirmation`, or `active` windows.
+- `read_logs` — tail of the rolling log file.
+- `probe_cli_parsers` / `probe_cli_isolation` — built-in AOT-safe self-checks for CLI usage parsers, pace math, and process isolation.
 
 ### `get_usage`
 
@@ -118,33 +118,6 @@ Invokes a tray-menu-equivalent action on the UI thread.
 
 `check_update` always requires GUI confirmation. The legacy `allowUpdateLaunch`
 argument is ignored and cannot authorize installation.
-
-## Debug Tools (Debug builds only)
-
-`probe_cli_parsers` verifies the Claude (`control_response`), Codex (`account/rateLimits/read`), Grok (`grok usage --json` + legacy `_x.ai/billing`), and Antigravity (`agy usage --json` / `-p /usage --output-format json` + `VtScreenBuffer` ConPTY fallback) parsers plus T3 Code pace calculations against synthetic payloads.
-
-`probe_details_panel` renders an isolated T3 Code-style `DetailsForm` with synthetic multi-provider usage cards in dark and light themes; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%` for inspection.
-
-`probe_settings_dialog` verifies legacy `IconMode` migration, isolated `SettingsForm` controls, page switching, validation, and dark/light rendering across all pages; pass `saveScreenshots: true` to write PNG snapshots under `%TEMP%`.
-
-`probe_window_activation` verifies multi-monitor dialog placement, off-screen/minimized recovery, and foreground Z-order activation for `SettingsForm`.
-
-`describe`, `get_value`, `set_value`, `invoke`, `list_members`, `read_logs` —
-the standard object-graph tools. Paths start at the root `Context`
-(the `TrayApplicationContext`); e.g. `Context._settings.PollMinutes`.
-`#Name` segments look up WinForms child controls by name.
-
-`probe_threshold_notifications` evaluates `samples` in order against a fresh,
-isolated window state using the same policy as the tray. Each sample has
-`utilization` (number), optional `resetsAt` (ISO 8601 string), and optional
-`enabled` (boolean, default true). Returns `results` with `shouldNotify` and
-`lastNotifiedThreshold`, and the stable `cycleReset` anchor. It does not send
-notifications or change live state.
-Usage at or above 100% is silent and consumes the current cycle's thresholds;
-80% / 95% alerts are re-armed only when the reset time advances by more than
-one minute from the cycle anchor. Jitter, missing resets, and older timestamps
-do not re-arm alerts. Run `python Tools/TestThresholdNotifications.py`
-against the running Debug build to verify this policy.
 
 ## Response Shape
 

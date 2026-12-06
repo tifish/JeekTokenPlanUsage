@@ -41,16 +41,25 @@ jobs:
           echo "VERSION=$count" >> "$GITHUB_ENV"
           echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
 
-      - name: Build Release
+      - name: Publish Release (Native AOT)
         run: |
-          dotnet build ${{ env.PROJECT_NAME }}\${{ env.PROJECT_NAME }}.csproj -c Release -p:Version=${{ env.VERSION }}.0.0
-          dotnet publish Tools/${{ env.PROJECT_NAME }}Mcp/${{ env.PROJECT_NAME }}Mcp.csproj -c Release
+          dotnet publish ${{ env.PROJECT_NAME }}\${{ env.PROJECT_NAME }}.csproj -c Release -r win-x64 -p:PublishAot=true -p:Version=${{ env.VERSION }}.0.0 -o publish
+          dotnet publish Tools\${{ env.PROJECT_NAME }}Mcp\${{ env.PROJECT_NAME }}Mcp.csproj -c Release -r win-x64 -p:PublishAot=true -o publish
 
       - name: Package
         shell: pwsh
         run: |
-          Get-ChildItem -Path bin -Filter *.pdb -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
-          Compress-Archive -Path bin\* -DestinationPath $env:PACKAGE_FILE -Force
+          if (-not (Test-Path -LiteralPath publish\JeekTokenPlanUsage.exe)) {
+              throw "Published package is missing JeekTokenPlanUsage.exe"
+          }
+          if (-not (Test-Path -LiteralPath publish\JeekTokenPlanUsageMcp.exe)) {
+              throw "Published package is missing JeekTokenPlanUsageMcp.exe"
+          }
+          Copy-Item -LiteralPath bin\MCP.md -Destination publish\ -Force
+          Copy-Item -LiteralPath bin\Setup.cmd -Destination publish\ -Force
+          Copy-Item -LiteralPath bin\dotnet-install.ps1 -Destination publish\ -Force
+          Get-ChildItem -Path publish -Include *.pdb,*.lib -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+          Compress-Archive -Path publish\* -DestinationPath $env:PACKAGE_FILE -Force
 
       - name: Write manifest
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

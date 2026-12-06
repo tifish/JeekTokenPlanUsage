@@ -3,19 +3,15 @@ using System.Runtime.InteropServices;
 namespace JeekTokenPlanUsage;
 
 /// Tray icon backed by direct Shell_NotifyIcon P/Invoke so each icon carries a
-/// stable NIF_GUID. Without that, Windows 11's drag-to-reorder is unreliable
-/// when multiple icons originate from the same executable — the shell uses
-/// (exe path + position) as the persistence key and can't tell two icons
-/// apart during a reorder. With a GUID, every icon has a stable identity
-/// that survives refreshes and reorders.
+/// stable NIF_GUID (preserving Windows 11 drag-to-reorder across multiple icons
+/// from the same executable). Uses <see cref="NativeMessageWindow"/> and
+/// <see cref="NativeIcon"/> — zero WinForms or System.Drawing dependency.
 internal sealed class TrayIcon : IDisposable
 {
     private const int WM_TRAYMESSAGE = 0x0400 + 1024;
-    private const int WM_LBUTTONUP = 0x0202;
     private const int WM_RBUTTONUP = 0x0205;
     private const int WM_CONTEXTMENU = 0x007B;
     private const int NIN_SELECT = 0x0400;
-    private const int NIN_KEYSELECT = 0x0401;
 
     private const int NIM_ADD = 0x0;
     private const int NIM_MODIFY = 0x1;
@@ -57,9 +53,6 @@ internal sealed class TrayIcon : IDisposable
         public IntPtr hBalloonIcon;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT { public int X; public int Y; }
-
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool Shell_NotifyIconW(int dwMessage, ref NOTIFYICONDATAW lpData);
 
@@ -69,10 +62,6 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out POINT lpPoint);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr CopyIcon(IntPtr hIcon);
@@ -84,12 +73,10 @@ internal sealed class TrayIcon : IDisposable
     private static readonly int WM_TASKBARCREATED = (int)RegisterWindowMessageW("TaskbarCreated");
 
     private readonly Guid _guid;
-    private readonly ContextMenuStrip? _menu;
-    private readonly MessageWindow _window;
+    private readonly Action<int, int>? _onRightClick;
+    private readonly NativeMessageWindow _window;
     private readonly uint _uid = 1;
 
-    // Owned HICON copy passed to Shell_NotifyIcon. Callers can dispose or replace
-    // their Icon objects immediately after assignment without invalidating us.
     private IntPtr _hIcon;
     private string _text = string.Empty;
     private bool _visible;
@@ -97,14 +84,14 @@ internal sealed class TrayIcon : IDisposable
     private bool _addFailureLogged;
     private bool _disposed;
 
-    public TrayIcon(Guid guid, ContextMenuStrip? menu)
+    public TrayIcon(Guid guid, Action<int, int>? onRightClick)
     {
         _guid = AppInstance.TrayGuid(guid);
-        _menu = menu;
-        _window = new MessageWindow(this);
+        _onRightClick = onRightClick;
+        _window = new NativeMessageWindow("JeekTrayIcon", HandleMessage);
     }
 
-    public Icon? Icon
+    public NativeIcon? Icon
     {
         set
         {
@@ -137,7 +124,7 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
-    public void SetIconAndText(Icon? icon, string text)
+    public void SetIconAndText(NativeIcon? icon, string text)
     {
         IntPtr previous = ReplaceIconHandle(icon);
         try
@@ -156,16 +143,15 @@ internal sealed class TrayIcon : IDisposable
 
     private void SetText(string? text)
     {
-        // szTip is 128 wchars including null terminator.
         string v = text ?? string.Empty;
         if (v.Length > 127) v = v[..127];
         _text = v;
     }
 
-    private IntPtr ReplaceIconHandle(Icon? icon)
+    private IntPtr ReplaceIconHandle(NativeIcon? icon)
     {
         IntPtr next = IntPtr.Zero;
-        if (icon is not null)
+        if (icon is not null && icon.Handle != IntPtr.Zero)
         {
             next = CopyIcon(icon.Handle);
             if (next == IntPtr.Zero)
@@ -199,31 +185,25 @@ internal sealed class TrayIcon : IDisposable
         }
     }
 
-    private NOTIFYICONDATAW BuildData(uint flags)
+    private NOTIFYICONDATAW BuildData(uint flags) => new()
     {
-        return new NOTIFYICONDATAW
-        {
-            cbSize = Marshal.SizeOf<NOTIFYICONDATAW>(),
-            hWnd = _window.Handle,
-            uID = _uid,
-            uFlags = flags,
-            uCallbackMessage = WM_TRAYMESSAGE,
-            hIcon = _hIcon,
-            szTip = _text,
-            szInfo = string.Empty,
-            szInfoTitle = string.Empty,
-            guidItem = _guid,
-        };
-    }
+        cbSize = Marshal.SizeOf<NOTIFYICONDATAW>(),
+        hWnd = _window.Handle,
+        uID = _uid,
+        uFlags = flags,
+        uCallbackMessage = WM_TRAYMESSAGE,
+        hIcon = _hIcon,
+        szTip = _text,
+        szInfo = string.Empty,
+        szInfoTitle = string.Empty,
+        guidItem = _guid,
+    };
 
     private void Add()
     {
         var data = BuildData(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_GUID | NIF_SHOWTIP);
         if (!Shell_NotifyIconW(NIM_ADD, ref data))
         {
-            // The GUID is likely still registered to a previous instance
-            // (or a stale entry from a moved executable). Force-delete it
-            // and retry — this is the documented recovery path.
             var del = BuildData(NIF_GUID);
             Shell_NotifyIconW(NIM_DELETE, ref del);
             if (!Shell_NotifyIconW(NIM_ADD, ref data))
@@ -245,33 +225,13 @@ internal sealed class TrayIcon : IDisposable
         Shell_NotifyIconW(NIM_SETVERSION, ref ver);
     }
 
-    private void Modify()
-    {
-        var data = BuildData(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_GUID | NIF_SHOWTIP);
-        if (!Shell_NotifyIconW(NIM_MODIFY, ref data))
-        {
-            // Shell forgot us — re-add (e.g., we missed TaskbarCreated).
-            _added = false;
-            Add();
-        }
-    }
-
     private void RefreshRegistration()
     {
-        // Explorer can keep stale bitmap/tip data for an existing GUID entry even
-        // while callbacks still reach this process. Re-add the same GUID for
-        // visual content changes so the active shell row is rebuilt from _hIcon
-        // and _text. GUID-based position/visibility settings remain the same.
         Remove();
         if (_visible)
             Add();
     }
 
-    /// Shows a Windows toast/balloon via Shell_NotifyIcon NIF_INFO. Caps to the
-    /// struct's szInfoTitle (64 wchars incl. null) and szInfo (256 wchars incl.
-    /// null) limits. Re-asserts the full flag set used by Modify() so the
-    /// standard tooltip stays enabled — under NOTIFYICON_VERSION_4, NIF_SHOWTIP
-    /// is a state bit and gets dropped if any NIM_MODIFY call omits it.
     public bool ShowNotification(string title, string message)
     {
         if (!_added) return false;
@@ -297,43 +257,40 @@ internal sealed class TrayIcon : IDisposable
 
     public Action? LeftClick { get; set; }
 
-    private void OnTrayMessage(IntPtr lParam)
+    private IntPtr? HandleMessage(int msg, IntPtr wParam, IntPtr lParam)
     {
-        // Version-4 callback packs the notification message in lParam LOWORD.
-        int msg = (int)((long)lParam & 0xFFFF);
-        switch (msg)
+        if (msg == WM_TRAYMESSAGE)
         {
-            case WM_RBUTTONUP:
-            case WM_CONTEXTMENU:
-                ShowMenu();
-                break;
-            case NIN_SELECT:
-                // Under NOTIFYICON_VERSION_4, NIN_SELECT covers both mouse and
-                // keyboard activation; the raw WM_LBUTTONUP also fires for the
-                // same click and would cause a double-toggle if we listened to
-                // both. Same goes for NIN_KEYSELECT, which is paired with
-                // NIN_SELECT on keyboard activation.
-                LeftClick?.Invoke();
-                break;
+            int trayMsg = (int)((long)lParam & 0xFFFF);
+            switch (trayMsg)
+            {
+                case WM_RBUTTONUP:
+                case WM_CONTEXTMENU:
+                    ShowMenu();
+                    break;
+                case NIN_SELECT:
+                    LeftClick?.Invoke();
+                    break;
+            }
         }
+        else if (msg == WM_TASKBARCREATED)
+        {
+            if (_visible)
+            {
+                _added = false;
+                Add();
+            }
+        }
+
+        return null;
     }
 
     private void ShowMenu()
     {
-        if (_menu is null) return;
-        // SetForegroundWindow before Show so the menu dismisses correctly when
-        // the user clicks elsewhere — without it, clicks outside the menu
-        // leave it stuck on screen.
+        if (_onRightClick is null) return;
         SetForegroundWindow(_window.Handle);
-        GetCursorPos(out POINT p);
-        _menu.Show(p.X, p.Y);
-    }
-
-    private void OnTaskbarCreated()
-    {
-        if (!_visible) return;
-        _added = false;
-        Add();
+        (int x, int y) = NativeMessageWindow.GetCursorPosition();
+        _onRightClick(x, y);
     }
 
     public void Dispose()
@@ -346,26 +303,6 @@ internal sealed class TrayIcon : IDisposable
             DestroyIcon(_hIcon);
             _hIcon = IntPtr.Zero;
         }
-        _window.DestroyHandle();
-    }
-
-    private sealed class MessageWindow : NativeWindow
-    {
-        private readonly TrayIcon _owner;
-
-        public MessageWindow(TrayIcon owner)
-        {
-            _owner = owner;
-            CreateHandle(new CreateParams { Caption = "JeekTrayIcon" });
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == WM_TRAYMESSAGE)
-                _owner.OnTrayMessage(m.LParam);
-            else if (m.Msg == WM_TASKBARCREATED)
-                _owner.OnTaskbarCreated();
-            base.WndProc(ref m);
-        }
+        _window.Dispose();
     }
 }

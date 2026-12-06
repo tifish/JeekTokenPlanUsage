@@ -1,4 +1,5 @@
 using System.Globalization;
+using Avalonia;
 using JeekTools;
 using JeekTools.Update;
 
@@ -9,7 +10,7 @@ internal static class Program
     public static CultureInfo SystemUiCulture { get; private set; } = CultureInfo.CurrentUICulture;
 
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
         if (SelfUpdateApplier.TryHandleApplyUpdate(
                 args,
@@ -17,13 +18,12 @@ internal static class Program
                 isPayloadFile: AutoUpdate.IsUpdatePayloadFile,
                 targetExeName: "JeekTokenPlanUsage.exe"))
         {
-            Environment.ExitCode = applyExitCode;
-            return;
+            return applyExitCode;
         }
 
         using var mutex = new Mutex(initiallyOwned: true, AppInstance.MutexName, out var createdNew);
         if (!createdNew)
-            return;
+            return 0;
 
         AutoUpdate.CleanUp();
 
@@ -33,26 +33,25 @@ internal static class Program
 
         SystemUiCulture = CultureInfo.CurrentUICulture;
         ApplyLanguageOverride();
-        ApplicationConfiguration.Initialize();
-        // Follow the OS light/dark setting. Must be called before any Form is
-        // created so SystemColors and control-internal palettes are remapped.
-        SystemTheme.Apply(AppSettings.PeekTheme());
-        Application.Run(new TrayApplicationContext());
+
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
 
         GC.KeepAlive(mutex);
+        return 0;
     }
+
+    public static AppBuilder BuildAvaloniaApp() =>
+        AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .WithInterFont()
+            .LogToTrace();
 
     private static void ConfigureLogging()
     {
-        // Route all logging through JeekTools.LogManager (ZLogger rolling files).
-        // An absolute LogsDirectory overrides LogManager's default (next to the
-        // exe); keeping logs under %LocalAppData% survives updates and avoids a
-        // possibly read-only install directory.
         LogManager.LogsDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "JeekTokenPlanUsage",
-            "Logs"
-        );
+            "Logs");
         LogManager.ToFile = true;
         LogManager.RollingSizeKB = 1024;
         LogManager.RetainFileLimit = TimeSpan.FromDays(7);
@@ -61,19 +60,12 @@ internal static class Program
 
     private static void ConfigureProxy()
     {
-        // Capture the real system proxy, then install our dynamic proxy as the
-        // process-wide default so every plain HttpClient (including JeekTools'
-        // mirror probing) honors the app's proxy mode. Capture must precede the
-        // assignment, or AppProxy's System mode would recurse into itself.
         AppProxy.ConfigureSystemProxy(HttpClient.DefaultProxy);
         HttpClient.DefaultProxy = AppProxy.Instance;
     }
 
     private static void ApplyLanguageOverride()
     {
-        // Resolve "follow system" (empty setting) to the UI culture captured at
-        // startup. The tray menu's "System default" item uses the same SystemUiCulture,
-        // so switching back to it reproduces exactly what the app shows on launch.
         try
         {
             string lang = AppSettings.PeekLanguage();

@@ -272,7 +272,7 @@ internal sealed class AppSettings
     /// How outbound HTTP requests are routed. Defaults to following the Windows
     /// system proxy so behavior matches a browser out of the box. See AppProxy,
     /// which reads these fields live so a tray-menu change applies immediately.
-    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [JsonConverter(typeof(JsonStringEnumConverter<ProxyMode>))]
     public ProxyMode ProxyMode { get; set; } = ProxyMode.System;
 
     /// Custom-proxy protocol. "socks5" (default) or "http" (also covers the
@@ -428,7 +428,7 @@ internal sealed class AppSettings
     {
         MachineSettingsFile machine = LoadMachineSettings();
         string path = Storage.ResolveSettingsPath(ResolveEffectiveLocation(machine), machine.CustomStorageRoot);
-        return JsonSettingsFile.TryLoad(path, out RoamingSettingsFile roaming)
+        return JsonSettingsFile.TryLoad(path, SettingsJsonContext.Default.RoamingSettingsFile, out RoamingSettingsFile roaming)
             ? NormalizeTheme(roaming.Theme) : "system";
     }
 
@@ -442,11 +442,11 @@ internal sealed class AppSettings
         bool machineFileMissing = !File.Exists(Storage.MachineSettingsPath);
         bool shouldSave = machineFileMissing;
 
-        bool loadedRoaming = JsonSettingsFile.TryLoad(roamingSettingsPath, out RoamingSettingsFile roaming);
+        bool loadedRoaming = JsonSettingsFile.TryLoad(roamingSettingsPath, SettingsJsonContext.Default.RoamingSettingsFile, out RoamingSettingsFile roaming);
         bool loadedFromLegacy = false;
         if (!loadedRoaming)
         {
-            loadedFromLegacy = JsonSettingsFile.TryLoad(LegacySettingsPath, out RoamingSettingsFile legacyRoaming)
+            loadedFromLegacy = JsonSettingsFile.TryLoad(LegacySettingsPath, SettingsJsonContext.Default.RoamingSettingsFile, out RoamingSettingsFile legacyRoaming)
                 && File.Exists(LegacySettingsPath);
             if (loadedFromLegacy)
                 roaming = legacyRoaming;
@@ -468,7 +468,7 @@ internal sealed class AppSettings
         // first time the split machine file is created.
         if (machineFileMissing && loadedFromLegacy
             && !File.Exists(LegacyMachineSettingsPath)
-            && JsonSettingsFile.TryLoad(LegacySettingsPath, out MachineSettingsFile legacyMachine))
+            && JsonSettingsFile.TryLoad(LegacySettingsPath, SettingsJsonContext.Default.MachineSettingsFile, out MachineSettingsFile legacyMachine))
         {
             legacyMachine.StorageMode = machine.StorageMode;
             legacyMachine.CustomStorageRoot = machine.CustomStorageRoot;
@@ -479,8 +479,8 @@ internal sealed class AppSettings
         settings.ApplyRoamingSettings(roaming);
         settings.ApplyMachineSettings(machine);
         settings.SetStorage(machine, FromLocation(effectiveLocation), roamingConfigDirectory, roamingSettingsPath);
-        settings._machineBaseline = JsonSettingsFile.Clone(machine);
-        settings._roamingBaseline = JsonSettingsFile.Clone(roaming);
+        settings._machineBaseline = JsonSettingsFile.Clone(machine, SettingsJsonContext.Default.MachineSettingsFile);
+        settings._roamingBaseline = JsonSettingsFile.Clone(roaming, SettingsJsonContext.Default.RoamingSettingsFile);
         shouldSave |= settings.NormalizeLegacyFields();
         if (shouldSave)
             settings.Save();
@@ -495,15 +495,16 @@ internal sealed class AppSettings
     public bool ReloadRoamingFromDisk()
     {
         // A roaming-file event must not reload or overwrite unrelated machine state.
-        if (!JsonSettingsFile.TryLoad(_roamingSettingsPath, out RoamingSettingsFile roaming)
+        if (!JsonSettingsFile.TryLoad(_roamingSettingsPath, SettingsJsonContext.Default.RoamingSettingsFile, out RoamingSettingsFile roaming)
             && File.Exists(_roamingSettingsPath))
         {
             Log.Warn("Settings reload skipped: roaming settings are unreadable or invalid.");
             return false;
         }
         NormalizeRoamingFile(roaming);
-        bool changed = JsonSettingsFile.Serialize(roaming) != JsonSettingsFile.Serialize(RoamingSettingsFile.From(this));
-        _roamingBaseline = JsonSettingsFile.Clone(roaming);
+        bool changed = JsonSettingsFile.Serialize(roaming, SettingsJsonContext.Default.RoamingSettingsFile)
+            != JsonSettingsFile.Serialize(RoamingSettingsFile.From(this), SettingsJsonContext.Default.RoamingSettingsFile);
+        _roamingBaseline = JsonSettingsFile.Clone(roaming, SettingsJsonContext.Default.RoamingSettingsFile);
         if (changed)
         {
             ApplyRoamingSettings(roaming);
@@ -538,7 +539,7 @@ internal sealed class AppSettings
         RoamingSettingsFile? destinationSettings = null;
         if (!moveFiles && !leavingPortable)
         {
-            if (!JsonSettingsFile.TryLoad(newRoamingSettingsPath, out RoamingSettingsFile destination)
+            if (!JsonSettingsFile.TryLoad(newRoamingSettingsPath, SettingsJsonContext.Default.RoamingSettingsFile, out RoamingSettingsFile destination)
                 && File.Exists(newRoamingSettingsPath))
                 throw new IOException("Destination settings are unreadable or invalid.");
             destinationSettings = destination;
@@ -567,7 +568,7 @@ internal sealed class AppSettings
             // Use the destination's settings without copying the previous preferences over it.
             NormalizeRoamingFile(destinationSettings!);
             ApplyRoamingSettings(destinationSettings!);
-            _roamingBaseline = JsonSettingsFile.Clone(destinationSettings!);
+            _roamingBaseline = JsonSettingsFile.Clone(destinationSettings!, SettingsJsonContext.Default.RoamingSettingsFile);
             if (!SaveMachine()) throw new IOException("Could not save the storage location.");
         }
         else if (!Save()) throw new IOException("Could not save settings after migration.");
@@ -575,8 +576,8 @@ internal sealed class AppSettings
 
     private bool SaveMachine()
     {
-        bool saved = JsonSettingsFile.TryMergeAndWrite(Storage.MachineSettingsPath, _machineBaseline,
-            CaptureMachineSettings(), static _ => { }, false, out MachineSettingsFile merged);
+        bool saved = JsonSettingsFile.TryMergeAndWrite<MachineSettingsFile>(Storage.MachineSettingsPath, _machineBaseline,
+            CaptureMachineSettings(), static _ => { }, false, SettingsJsonContext.Default.MachineSettingsFile, out MachineSettingsFile merged);
         if (saved) _machineBaseline = merged;
         return saved;
     }
@@ -584,8 +585,8 @@ internal sealed class AppSettings
     public bool Save()
     {
         bool machineSaved = SaveMachine();
-        bool roamingSaved = JsonSettingsFile.TryMergeAndWrite(_roamingSettingsPath, _roamingBaseline,
-            RoamingSettingsFile.From(this), NormalizeRoamingFile, !File.Exists(_roamingSettingsPath), out RoamingSettingsFile merged);
+        bool roamingSaved = JsonSettingsFile.TryMergeAndWrite<RoamingSettingsFile>(_roamingSettingsPath, _roamingBaseline,
+            RoamingSettingsFile.From(this), NormalizeRoamingFile, !File.Exists(_roamingSettingsPath), SettingsJsonContext.Default.RoamingSettingsFile, out RoamingSettingsFile merged);
         if (roamingSaved) _roamingBaseline = merged;
         if (!machineSaved || !roamingSaved) Log.Warn("Could not persist all settings files.");
         return machineSaved && roamingSaved;
@@ -611,8 +612,8 @@ internal sealed class AppSettings
 
     private static MachineSettingsFile LoadMachineSettings()
     {
-        if (!JsonSettingsFile.TryLoad(Storage.MachineSettingsPath, out MachineSettingsFile machine)
-            && JsonSettingsFile.TryLoad(LegacyMachineSettingsPath, out MachineSettingsFile legacy))
+        if (!JsonSettingsFile.TryLoad(Storage.MachineSettingsPath, SettingsJsonContext.Default.MachineSettingsFile, out MachineSettingsFile machine)
+            && JsonSettingsFile.TryLoad(LegacyMachineSettingsPath, SettingsJsonContext.Default.MachineSettingsFile, out MachineSettingsFile legacy))
             machine = legacy;
 
         if (machine.StorageMode == SettingsStorageMode.Custom
@@ -746,31 +747,31 @@ internal sealed class AppSettings
     /// (with legacy IconMode migration applied) for Debug MCP verification.
     internal static AppSettings FromRoamingJsonForProbe(string json)
     {
-        RoamingSettingsFile roaming = JsonSerializer.Deserialize<RoamingSettingsFile>(
-            json, JsonSettingsFile.JsonOptions) ?? new RoamingSettingsFile();
+        RoamingSettingsFile roaming = JsonSerializer.Deserialize(
+            json, SettingsJsonContext.Default.RoamingSettingsFile) ?? new RoamingSettingsFile();
         var settings = new AppSettings();
         settings.ApplyRoamingSettings(roaming);
         settings.NormalizeLegacyFields();
         return settings;
     }
 
-    private sealed class MachineSettingsFile
+    internal sealed class MachineSettingsFile
     {
-        [JsonConverter(typeof(JsonStringEnumConverter))]
+        [JsonConverter(typeof(JsonStringEnumConverter<SettingsStorageMode>))]
         public SettingsStorageMode StorageMode { get; set; } = SettingsStorageMode.AppData;
         public string CustomStorageRoot { get; set; } = "";
         public bool Paused { get; set; } = false;
         public bool ShowTaskbarWidget { get; set; } = false;
         public int TaskbarWidgetOffset { get; set; } = 0;
 
-        [JsonConverter(typeof(JsonStringEnumConverter))]
+        [JsonConverter(typeof(JsonStringEnumConverter<ProxyMode>))]
         public ProxyMode ProxyMode { get; set; } = ProxyMode.System;
         public string ProxyProtocol { get; set; } = "socks5";
         public string ProxyHost { get; set; } = "127.0.0.1";
         public int ProxyPort { get; set; } = 7890;
     }
 
-    private sealed class RoamingSettingsFile
+    internal sealed class RoamingSettingsFile
     {
         public bool ShowClaude { get; set; } = true;
         public bool ShowCodex { get; set; } = true;
@@ -783,7 +784,7 @@ internal sealed class AppSettings
         public List<string>? AntigravityIcons { get; set; }
         public List<string>? GrokIcons { get; set; }
 
-        [JsonConverter(typeof(JsonStringEnumConverter))]
+        [JsonConverter(typeof(JsonStringEnumConverter<IconDisplayMode>))]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public IconDisplayMode? IconMode { get; set; }
         public int PollMinutes { get; set; } = 5;

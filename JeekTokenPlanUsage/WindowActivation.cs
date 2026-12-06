@@ -1,11 +1,13 @@
 using System.Runtime.InteropServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Platform;
+using Avalonia.Threading;
 
 namespace JeekTokenPlanUsage;
 
-/// Ensures dialogs opened from the system tray or taskbar widget always appear
-/// on the monitor the user is actively interacting with and rise to the
-/// foreground, even when Windows' foreground lock or a closing ContextMenuStrip
-/// would otherwise leave Form.Show()/Form.Activate() buried behind another app.
+/// Ensures Avalonia windows opened from the system tray or taskbar widget always
+/// appear on the monitor the user is interacting with and rise to the foreground.
 internal static class WindowActivation
 {
     private const int SW_SHOW = 5;
@@ -22,106 +24,91 @@ internal static class WindowActivation
     private const long WS_EX_TOPMOST = 0x00000008L;
     private const int DWMWA_CLOAKED = 14;
 
-    public static Point ComputeCenteredLocation(Rectangle workingArea, Size formSize)
+    public static PixelPoint ComputeCenteredLocation(PixelRect workingArea, PixelSize windowSize)
     {
-        int x = workingArea.Left + (workingArea.Width - formSize.Width) / 2;
-        int y = workingArea.Top + (workingArea.Height - formSize.Height) / 2;
+        int x = workingArea.X + (workingArea.Width - windowSize.Width) / 2;
+        int y = workingArea.Y + (workingArea.Height - windowSize.Height) / 2;
 
-        x = formSize.Width <= workingArea.Width
-            ? Math.Clamp(x, workingArea.Left, workingArea.Right - formSize.Width)
-            : workingArea.Left;
-        y = formSize.Height <= workingArea.Height
-            ? Math.Clamp(y, workingArea.Top, workingArea.Bottom - formSize.Height)
-            : workingArea.Top;
+        x = windowSize.Width <= workingArea.Width
+            ? Math.Clamp(x, workingArea.X, workingArea.Right - windowSize.Width)
+            : workingArea.X;
+        y = windowSize.Height <= workingArea.Height
+            ? Math.Clamp(y, workingArea.Y, workingArea.Bottom - windowSize.Height)
+            : workingArea.Y;
 
-        return new Point(x, y);
+        return new PixelPoint(x, y);
     }
 
-    public static bool NeedsRepositionToScreen(Rectangle formBounds, Rectangle targetWorkingArea)
+    public static PixelRect GetWorkingAreaAt(Window window, PixelPoint point)
     {
-        if (formBounds.Width <= 0 || formBounds.Height <= 0)
-            return true;
-
-        Rectangle visible = Rectangle.Intersect(formBounds, targetWorkingArea);
-        if (visible.IsEmpty)
-            return true;
-
-        int minWidth = Math.Max(1, Math.Min(formBounds.Width, targetWorkingArea.Width) / 2);
-        int minHeight = Math.Max(1, Math.Min(formBounds.Height, targetWorkingArea.Height) / 2);
-        return visible.Width < minWidth || visible.Height < minHeight;
+        Screen? screen = window.Screens.ScreenFromPoint(point) ?? window.Screens.Primary;
+        return screen?.WorkingArea ?? new PixelRect(0, 0, 1920, 1080);
     }
 
-    public static void ShowAndActivate(Form form, Point anchorPoint)
+    public static void ShowAndActivate(Window window, PixelPoint anchorPoint)
     {
-        if (form.IsDisposed)
-            return;
+        PixelRect targetArea = GetWorkingAreaAt(window, anchorPoint);
 
-        Rectangle targetArea = Screen.FromPoint(anchorPoint).WorkingArea;
-
-        if (!form.Visible)
+        if (!window.IsVisible)
         {
-            form.StartPosition = FormStartPosition.Manual;
-            form.Location = ComputeCenteredLocation(targetArea, form.Size);
-            Size sizeBeforeShow = form.Size;
-            form.Show();
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            double scaling = window.Screens.ScreenFromPoint(anchorPoint)?.Scaling ?? 1.0;
+            int estW = Math.Max(200, (int)Math.Round((double.IsNaN(window.Width) ? 480 : window.Width) * scaling));
+            int estH = Math.Max(140, (int)Math.Round((double.IsNaN(window.Height) ? 360 : window.Height) * scaling));
+            window.Position = ComputeCenteredLocation(targetArea, new PixelSize(estW, estH));
+            window.Show();
 
-            // If Show() placed the window on a monitor with a different DPI and
-            // AutoScaleMode.Dpi resized it, re-center with the post-DPI bounds.
-            if (form.Size != sizeBeforeShow || NeedsRepositionToScreen(form.Bounds, targetArea))
-                form.Location = ComputeCenteredLocation(targetArea, form.Size);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!window.IsVisible)
+                    return;
+                double s = window.RenderScaling;
+                var actual = new PixelSize(
+                    Math.Max(1, (int)Math.Round(window.Bounds.Width * s)),
+                    Math.Max(1, (int)Math.Round(window.Bounds.Height * s)));
+                if (actual.Width > 1 && actual.Height > 1)
+                    window.Position = ComputeCenteredLocation(targetArea, actual);
+                BringToForeground(window);
+            }, DispatcherPriority.Loaded);
         }
         else
         {
-            RestoreIfMinimized(form);
-            if (NeedsRepositionToScreen(form.Bounds, targetArea))
-                form.Location = ComputeCenteredLocation(targetArea, form.Size);
-        }
-
-        BringToForeground(form);
-
-        // When invoked from a ContextMenuStrip item click, the menu popup may finish
-        // dismissing after Click returns and nudge foreground back to the previous app.
-        // Re-assert foreground once on the next message-loop turn if it was lost.
-        if (form.IsHandleCreated && !form.IsDisposed)
-        {
-            form.BeginInvoke(() =>
-            {
-                if (!form.IsDisposed && form.Visible && GetForegroundWindow() != form.Handle)
-                    BringToForeground(form);
-            });
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+            BringToForeground(window);
         }
     }
 
-    public static bool BringToForeground(Form form)
+    public static bool BringToForeground(Window window)
     {
-        if (form.IsDisposed)
-            return false;
+        if (!window.IsVisible)
+            window.Show();
 
-        if (!form.Visible)
-            form.Show();
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = WindowState.Normal;
 
-        RestoreIfMinimized(form);
-
-        IntPtr hwnd = form.Handle;
+        IntPtr hwnd = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
         if (hwnd == IntPtr.Zero)
+        {
+            window.Activate();
             return false;
+        }
 
-        ShowWindow(hwnd, SW_SHOW);
+        if (IsIconic(hwnd))
+            ShowWindow(hwnd, SW_RESTORE);
+        else
+            ShowWindow(hwnd, SW_SHOW);
+
         ForceForeground(hwnd);
 
-        // If Windows' foreground lock or UIPI (for example, an elevated foreground
-        // window) prevented SetForegroundWindow from lifting us above other normal
-        // windows, briefly promote to HWND_TOPMOST then immediately return to
-        // HWND_NOTOPMOST so the dialog lands at the top of normal windows without
-        // staying permanently always-on-top.
-        if (!form.TopMost && (GetForegroundWindow() != hwnd || IsOccludedByNormalWindow(hwnd)))
+        if (!window.Topmost && (GetForegroundWindow() != hwnd || IsOccludedByNormalWindow(hwnd)))
         {
             SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
             SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
             ForceForeground(hwnd);
         }
 
-        form.Activate();
+        window.Activate();
         return GetForegroundWindow() == hwnd;
     }
 
@@ -159,27 +146,18 @@ internal static class WindowActivation
         return GetForegroundWindow() == hwnd;
     }
 
-    public static bool IsForeground(IntPtr hwnd) =>
-        hwnd != IntPtr.Zero && GetForegroundWindow() == hwnd;
-
-    public static bool IsVisibleAndRestored(IntPtr hwnd) =>
-        hwnd != IntPtr.Zero && IsWindowVisible(hwnd) && !IsIconic(hwnd);
-
     public static bool IsOccludedByNormalWindow(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out RECT targetRect))
             return false;
 
-        var target = Rectangle.FromLTRB(targetRect.Left, targetRect.Top, targetRect.Right, targetRect.Bottom);
+        var target = new PixelRect(targetRect.Left, targetRect.Top, targetRect.Right - targetRect.Left, targetRect.Bottom - targetRect.Top);
         if (target.Width <= 0 || target.Height <= 0)
             return false;
 
         for (IntPtr prev = GetWindow(hwnd, GW_HWNDPREV); prev != IntPtr.Zero; prev = GetWindow(prev, GW_HWNDPREV))
         {
-            if (!IsWindowVisible(prev) || IsIconic(prev))
-                continue;
-
-            if (IsCloaked(prev))
+            if (!IsWindowVisible(prev) || IsIconic(prev) || IsCloaked(prev))
                 continue;
 
             long exStyle = GetWindowLongPtr(prev, GWL_EXSTYLE).ToInt64();
@@ -189,28 +167,15 @@ internal static class WindowActivation
             if (!GetWindowRect(prev, out RECT prevRect))
                 continue;
 
-            var other = Rectangle.FromLTRB(prevRect.Left, prevRect.Top, prevRect.Right, prevRect.Bottom);
+            var other = new PixelRect(prevRect.Left, prevRect.Top, prevRect.Right - prevRect.Left, prevRect.Bottom - prevRect.Top);
             if (other.Width <= 0 || other.Height <= 0)
                 continue;
 
-            if (target.IntersectsWith(other))
+            if (target.Intersects(other))
                 return true;
         }
 
         return false;
-    }
-
-    private static void RestoreIfMinimized(Form form)
-    {
-        if (form.IsDisposed)
-            return;
-
-        IntPtr hwnd = form.Handle;
-        if (form.WindowState == FormWindowState.Minimized || IsIconic(hwnd))
-        {
-            ShowWindow(hwnd, SW_RESTORE);
-            form.WindowState = FormWindowState.Normal;
-        }
     }
 
     private static bool IsCloaked(IntPtr hwnd) =>

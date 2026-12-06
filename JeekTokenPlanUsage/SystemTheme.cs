@@ -1,26 +1,41 @@
+using Avalonia;
+using Avalonia.Styling;
 using Microsoft.Win32;
 
 namespace JeekTokenPlanUsage;
 
-/// Reads the current Windows light/dark setting straight from the registry, so
-/// colors reflect the OS the instant it changes. WinForms' SystemColors and
-/// Application.IsDarkModeEnabled are remapped once at startup and don't refresh
-/// on a runtime theme switch, which is why we read this ourselves.
-///
-/// Two independent settings exist: the "app" mode (windows/menus/popups) and the
-/// "Windows" mode (taskbar/system). They can differ, so each surface reads the
-/// one that actually governs its background.
+/// Reads the current Windows light/dark setting straight from the registry and
+/// drives Avalonia's RequestedThemeVariant so all windows and popups update
+/// live when the user switches theme or when Windows broadcasts a theme change.
 internal static class SystemTheme
 {
-    public static void Apply(string theme) => Application.SetColorMode(theme switch
-    {
-        "dark" => SystemColorMode.Dark,
-        "light" => SystemColorMode.Classic,
-        _ => SystemColorMode.System,
-    });
-
     private const string PersonalizeKey =
         @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+    private static string _configuredTheme = "system";
+
+    public static string ConfiguredTheme => _configuredTheme;
+
+    public static bool IsDarkTheme => _configuredTheme switch
+    {
+        "dark" => true,
+        "light" => false,
+        _ => AppsDark,
+    };
+
+    public static void Apply(string theme)
+    {
+        _configuredTheme = AppSettings.NormalizeTheme(theme);
+        if (Application.Current is { } app)
+        {
+            app.RequestedThemeVariant = _configuredTheme switch
+            {
+                "dark" => ThemeVariant.Dark,
+                "light" => ThemeVariant.Light,
+                _ => ThemeVariant.Default,
+            };
+        }
+    }
 
     /// Dark mode for app windows, menus and popups (AppsUseLightTheme == 0).
     public static bool AppsDark => Read("AppsUseLightTheme");

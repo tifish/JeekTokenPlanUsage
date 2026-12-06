@@ -1,30 +1,19 @@
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using Avalonia.Media;
+using Avalonia.Threading;
+using SkiaSharp;
 
 namespace JeekTokenPlanUsage;
 
 /// A small usage widget that lives *on* the taskbar (next to the tray clock),
 /// showing a labeled progress bar + percentage for each enabled provider window.
-///
-/// Like CodeZeno's Claude-Code-Usage-Monitor, this is not a Windows AppBar (which
-/// would reserve a separate full-width strip). Instead it embeds a layered child
-/// window into the taskbar (`Shell_TrayWnd`) via SetParent and positions itself
-/// just left of the tray notification area, so it rides along with the taskbar
-/// (hides on fullscreen, scrolls with auto-hide, correct z-order). When embedding
-/// fails it falls back to a topmost popup pinned to the same spot.
+/// Embeds a layered child window into Shell_TrayWnd via SetParent and paints
+/// with SkiaSharp + UpdateLayeredWindow (zero System.Drawing / WinForms).
 internal sealed class TaskbarWidget : IDisposable
 {
-    /// One row of the widget: a labeled bar + percentage (+ reset countdown) for
-    /// a single usage window. LabelColor is the provider's bright accent (shared by
-    /// both rows so the label stays legible); Accent is the per-window bar shade.
     public sealed record Cell(string Label, Color LabelColor, Color Accent, double? Percent, bool IsError, DateTimeOffset? ResetsAt);
-
-    /// One provider column: its primary window (top row) and optional secondary (bottom row).
     public sealed record Column(Cell Primary, Cell? Secondary);
 
-    // Layout, in device-independent pixels (scaled by DPI at render time).
     private const int Pad = 5;
     private const int DividerW = 3;
     private const int DividerGap = 8;
@@ -34,21 +23,19 @@ internal sealed class TaskbarWidget : IDisposable
     private const int BarPctGap = 3;
     private const int PctRemainGap = 10;
     private const int ColGap = 11;
-    // Gap between a separator and the title of the column after it (kept larger
-    // than the gap to the preceding column so the next title isn't cramped).
     private const int SepTitleGap = 7;
     private const int RowGap = 5;
     private const int FontPx = 12;
 
     private const int GWL_STYLE = -16;
     private const int GWL_EXSTYLE = -20;
-    private const int WS_CHILD = 0x40000000;
-    private const int WS_POPUP = unchecked((int)0x80000000);
-    private const int WS_CLIPSIBLINGS = 0x04000000;
-    private const int WS_EX_LAYERED = 0x00080000;
-    private const int WS_EX_TOOLWINDOW = 0x00000080;
-    private const int WS_EX_NOACTIVATE = 0x08000000;
-    private const int WS_EX_TOPMOST = 0x00000008;
+    private const uint WS_CHILD = 0x40000000;
+    private const uint WS_POPUP = 0x80000000;
+    private const uint WS_CLIPSIBLINGS = 0x04000000;
+    private const uint WS_EX_LAYERED = 0x00080000;
+    private const uint WS_EX_TOOLWINDOW = 0x00000080;
+    private const uint WS_EX_NOACTIVATE = 0x08000000;
+    private const uint WS_EX_TOPMOST = 0x00000008;
 
     private const int SW_HIDE = 0;
     private const int SW_SHOWNA = 8;
@@ -74,6 +61,13 @@ internal sealed class TaskbarWidget : IDisposable
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOACTIVATE = 0x0010;
+
+    private static readonly SKTypeface RegularTypeface =
+        SKTypeface.FromFamilyName("Segoe UI", SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright)
+        ?? SKTypeface.Default;
+    private static readonly SKTypeface BoldTypeface =
+        SKTypeface.FromFamilyName("Segoe UI", SKFontStyleWeight.Bold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright)
+        ?? SKTypeface.Default;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; }
@@ -116,25 +110,17 @@ internal sealed class TaskbarWidget : IDisposable
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
     [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out POINT p);
-    [DllImport("user32.dll")]
     private static extern IntPtr SetCapture(IntPtr hWnd);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ReleaseCapture();
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterWindowMessageW(string lpString);
-
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UpdateLayeredWindow(
         IntPtr hWnd, IntPtr hdcDst, IntPtr pptDst, ref SIZE psize,
         IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
-
     [DllImport("user32.dll")]
     private static extern IntPtr GetDC(IntPtr hWnd);
     [DllImport("user32.dll")]
@@ -155,12 +141,11 @@ internal sealed class TaskbarWidget : IDisposable
 
     private static readonly int WM_TASKBARCREATED = (int)RegisterWindowMessageW("TaskbarCreated");
 
-    private readonly ContextMenuStrip? _menu;
+    private readonly Action<int, int>? _onRightClick;
     private readonly Action _onLeftClick;
     private readonly Action<int> _onOffsetChanged;
-    private readonly WidgetWindow _window;
-    private readonly MenuOwnerWindow _menuOwner;
-    private readonly System.Windows.Forms.Timer _repositionTimer;
+    private readonly NativeMessageWindow _window;
+    private readonly DispatcherTimer _repositionTimer;
 
     private IReadOnlyList<Column> _columns = Array.Empty<Column>();
     private bool _visible;
@@ -179,17 +164,24 @@ internal sealed class TaskbarWidget : IDisposable
     private int _dragStartCursorX;
     private int _dragStartOffset;
 
-    public TaskbarWidget(ContextMenuStrip? menu, Action onLeftClick, Action<int> onOffsetChanged, int initialOffset)
+    public TaskbarWidget(
+        Action<int, int>? onRightClick,
+        Action onLeftClick,
+        Action<int> onOffsetChanged,
+        int initialOffset)
     {
-        _menu = menu;
+        _onRightClick = onRightClick;
         _onLeftClick = onLeftClick;
         _onOffsetChanged = onOffsetChanged;
         _offset = Math.Max(0, initialOffset);
 
-        _menuOwner = new MenuOwnerWindow();
-        _window = new WidgetWindow(this);
+        _window = new NativeMessageWindow(
+            "JeekTaskbarWidget",
+            HandleMessage,
+            style: WS_POPUP,
+            exStyle: WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
 
-        _repositionTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _repositionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _repositionTimer.Tick += (_, _) => OnTick();
     }
 
@@ -200,58 +192,43 @@ internal sealed class TaskbarWidget : IDisposable
         {
             if (_visible == value) return;
             _visible = value;
-            if (value)
-                _repositionTimer.Start();
-            else
-                _repositionTimer.Stop();
+            if (value) _repositionTimer.Start();
+            else _repositionTimer.Stop();
             RefreshVisual();
         }
     }
 
-    /// Replace the displayed columns and repaint. Safe to call while hidden;
-    /// content is cached and rendered the next time the widget becomes visible.
     public void Update(IReadOnlyList<Column> columns)
     {
         _columns = columns;
-        if (_visible)
-            RefreshVisual();
+        if (_visible) RefreshVisual();
     }
 
     public void SetOffset(int offset)
     {
         _offset = Math.Max(0, offset);
-        if (_visible)
-            Position();
+        if (_visible) Position();
     }
 
-    /// Re-renders immediately after a system light/dark switch.
     public void NotifyThemeChanged()
     {
-        if (_visible)
-            RefreshVisual();
+        if (_visible) RefreshVisual();
     }
 
-    /// Recomputes the taskbar-derived scale after display or DPI changes.
     public void NotifyDisplayChanged()
     {
-        if (_visible)
-            RefreshVisual();
+        if (_visible) RefreshVisual();
     }
 
     private int Sc(int dip) => (int)Math.Round(dip * _scale);
 
-    // The measured taskbar height drives both the widget height and its scale —
-    // a standard 48px taskbar maps to scale 1.0. This sidesteps the unreliable
-    // per-window DPI reported for a cross-process taskbar child and guarantees
-    // the widget always fits the taskbar exactly (at any display scaling).
     private static int TaskbarHeight()
     {
         IntPtr taskbar = FindWindowW("Shell_TrayWnd", null);
         if (taskbar != IntPtr.Zero && GetWindowRect(taskbar, out RECT tb))
         {
             int h = tb.Bottom - tb.Top;
-            if (h > 0)
-                return h;
+            if (h > 0) return h;
         }
         return 48;
     }
@@ -270,16 +247,13 @@ internal sealed class TaskbarWidget : IDisposable
         ShowWindow(_window.Handle, SW_SHOWNA);
     }
 
-    // Runs each second while visible: tracks the taskbar, and re-renders when the
-    // reset countdown text changes (≈ once a minute) or the system switches between
-    // light/dark, so the labels stay live and the colors match the taskbar.
     private void OnTick()
     {
         if (_dragging || !_visible || _columns.Count == 0)
             return;
 
         bool layoutChanged = TaskbarHeight() != _height;
-        if (layoutChanged || RemainingSignature() != _lastRemainSig || IsTaskbarDark() != _lastDark)
+        if (layoutChanged || RemainingSignature() != _lastRemainSig || SystemTheme.TaskbarDark != _lastDark)
         {
             Render();
             Position();
@@ -288,10 +262,6 @@ internal sealed class TaskbarWidget : IDisposable
 
         Position();
     }
-
-    // The widget is painted onto the taskbar, whose color follows the Windows
-    // ("system") theme — which can differ from the app theme.
-    private static bool IsTaskbarDark() => SystemTheme.TaskbarDark;
 
     private static string RemainText(Cell c) =>
         !c.IsError && c.ResetsAt is DateTimeOffset r
@@ -315,15 +285,12 @@ internal sealed class TaskbarWidget : IDisposable
 
     private void EnsureEmbedded()
     {
-        if (_embedded)
-            return;
+        if (_embedded) return;
         IntPtr taskbar = FindWindowW("Shell_TrayWnd", null);
         if (taskbar == IntPtr.Zero)
         {
-            // No taskbar yet: run as a topmost popup pinned over the tray area.
             IntPtr ex = GetWindowLongPtr(_window.Handle, GWL_EXSTYLE);
-            SetWindowLongPtr(_window.Handle, GWL_EXSTYLE,
-                (IntPtr)((long)ex | WS_EX_TOPMOST));
+            SetWindowLongPtr(_window.Handle, GWL_EXSTYLE, (IntPtr)((long)ex | WS_EX_TOPMOST));
             return;
         }
 
@@ -336,11 +303,9 @@ internal sealed class TaskbarWidget : IDisposable
 
     private void Position()
     {
-        if (_width == 0 || _height == 0)
-            return;
+        if (_width == 0 || _height == 0) return;
         IntPtr taskbar = FindWindowW("Shell_TrayWnd", null);
-        if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out RECT tb))
-            return;
+        if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out RECT tb)) return;
 
         int trayLeft = tb.Right;
         IntPtr tray = FindWindowExW(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
@@ -359,54 +324,46 @@ internal sealed class TaskbarWidget : IDisposable
         {
             int x = trayLeft - _width - offsetPx;
             MoveWindow(_window.Handle, x, y, _width, _height, false);
-            SetWindowPos(_window.Handle, HWND_TOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(_window.Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
+
+    private static SKColor ToSk(Color c) => new(c.R, c.G, c.B, c.A);
 
     private void Render()
     {
         int taskbarH = TaskbarHeight();
         _scale = Math.Clamp(taskbarH / 48.0, 0.5, 4.0);
-        bool dark = IsTaskbarDark();
+        bool dark = SystemTheme.TaskbarDark;
         _lastDark = dark;
 
-        // Opaque background matching the taskbar color (no transparency).
-        Color bgColor = dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 243, 243, 243);
-        Color trackColor = dark ? Color.FromArgb(72, 72, 72) : Color.FromArgb(205, 205, 205);
+        SKColor bgColor = dark ? new SKColor(32, 32, 32, 255) : new SKColor(243, 243, 243, 255);
+        SKColor trackColor = dark ? new SKColor(72, 72, 72, 255) : new SKColor(205, 205, 205, 255);
+        SKColor textColor = dark ? new SKColor(240, 240, 240, 255) : new SKColor(28, 28, 32, 255);
+        SKColor mutedColor = dark ? new SKColor(168, 168, 174, 255) : new SKColor(102, 106, 116, 255);
+        SKColor warnColor = dark ? new SKColor(255, 214, 10, 255) : new SKColor(196, 120, 0, 255);
+        SKColor errorColor = dark ? new SKColor(255, 110, 110, 255) : new SKColor(200, 44, 44, 255);
+        SKColor sepColor = dark ? new SKColor(70, 70, 76, 255) : new SKColor(210, 212, 218, 255);
 
         float fontPx = Sc(FontPx);
-        using var font = new Font("Segoe UI", fontPx, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var boldFont = new Font("Segoe UI", fontPx, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var font = new SKFont(RegularTypeface, fontPx) { Edging = SKFontEdging.SubpixelAntialias };
+        using var boldFont = new SKFont(BoldTypeface, fontPx) { Edging = SKFontEdging.SubpixelAntialias };
 
         int n = _columns.Count;
-
-        // Label / percentage / remaining widths are all measured per-column (not a
-        // global max) so each provider's cell hugs its own content instead of being
-        // padded out to the widest value across all providers (e.g. a "8%" column no
-        // longer reserves room for "100%"). Measured with the same typographic format
-        // used for drawing — the default StringFormat's padding would inflate widths.
         int[] colLabelW = new int[n], colPctW = new int[n], colRemainW = new int[n];
-        using (var meas = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap })
-        using (var mb = new Bitmap(1, 1))
-        using (var mg = Graphics.FromImage(mb))
+        for (int ci = 0; ci < n; ci++)
         {
-            mg.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            for (int ci = 0; ci < n; ci++)
-            {
-                Column c = _columns[ci];
-                colLabelW[ci] = Ceil(Math.Max(
-                    mg.MeasureString(c.Primary.Label, font, PointF.Empty, meas).Width,
-                    c.Secondary is null ? 0f : mg.MeasureString(c.Secondary.Label, font, PointF.Empty, meas).Width)) + Sc(2);
-                colPctW[ci] = Ceil(Math.Max(
-                    mg.MeasureString(PctText(c.Primary), boldFont, PointF.Empty, meas).Width,
-                    c.Secondary is null ? 0f : mg.MeasureString(PctText(c.Secondary), boldFont, PointF.Empty, meas).Width)) + Sc(2);
-                float r = Math.Max(
-                    mg.MeasureString(RemainText(c.Primary), font, PointF.Empty, meas).Width,
-                    c.Secondary is null ? 0f : mg.MeasureString(RemainText(c.Secondary), font, PointF.Empty, meas).Width);
-                // Zero when this provider has no reset time — the column collapses away.
-                colRemainW[ci] = r > 0 ? Ceil(r) + Sc(2) : 0;
-            }
+            Column c = _columns[ci];
+            colLabelW[ci] = Ceil(Math.Max(
+                font.MeasureText(c.Primary.Label),
+                c.Secondary is null ? 0f : font.MeasureText(c.Secondary.Label))) + Sc(2);
+            colPctW[ci] = Ceil(Math.Max(
+                boldFont.MeasureText(PctText(c.Primary)),
+                c.Secondary is null ? 0f : boldFont.MeasureText(PctText(c.Secondary)))) + Sc(2);
+            float r = Math.Max(
+                font.MeasureText(RemainText(c.Primary)),
+                c.Secondary is null ? 0f : font.MeasureText(RemainText(c.Secondary)));
+            colRemainW[ci] = r > 0 ? Ceil(r) + Sc(2) : 0;
         }
 
         int barW = Sc(BarW), barH = Sc(BarH), labelGap = Sc(LabelGap), barPctGap = Sc(BarPctGap);
@@ -422,203 +379,144 @@ internal sealed class TaskbarWidget : IDisposable
             totalCells += colCellW[ci];
         }
 
-        // Fill the taskbar's height; the two rows split the remaining space.
         _height = taskbarH;
         int rowH = Math.Max(1, (_height - 2 * pad - rowGap) / 2);
         _width = contentX + totalCells + colGap * (n - 1) + pad;
 
-        using var bmp = new Bitmap(_width, _height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
+        var info = new SKImageInfo(_width, _height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var bmp = new SKBitmap(info);
+        using (var canvas = new SKCanvas(bmp))
         {
-            g.Clear(bgColor);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            // ClearTypeGridFit (subpixel + hinting) is safe because the widget
-            // has an opaque background; AntiAlias would render small UI text
-            // blurry due to lack of grid alignment.
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            canvas.Clear(bgColor);
 
-            // Left grab-handle divider (also signals the widget is draggable).
-            using (var divBrush = new SolidBrush(trackColor))
+            using (var divPaint = new SKPaint { Color = trackColor, Style = SKPaintStyle.Fill })
             {
                 int divTop = Sc(4), divBottom = _height - Sc(4);
-                g.FillRectangle(divBrush, pad, divTop, Sc(DividerW), divBottom - divTop);
+                canvas.DrawRect(pad, divTop, Sc(DividerW), divBottom - divTop, divPaint);
             }
 
             int row1 = pad;
             int row2 = pad + rowH + rowGap;
             int sepTop = Sc(4), sepBottom = _height - Sc(4);
-            using var sepBrush = new SolidBrush(trackColor);
-            int x = contentX;
+            int curX = contentX;
+
             for (int ci = 0; ci < n; ci++)
             {
-                // Thin vertical separator between providers, biased toward the
-                // previous column so the following title keeps a little breathing room.
                 if (ci > 0)
                 {
-                    int sepW = Sc(1);
-                    g.FillRectangle(sepBrush, x - Sc(SepTitleGap) - sepW, sepTop, sepW, sepBottom - sepTop);
+                    int sepX = curX - Sc(SepTitleGap);
+                    using var sepPaint = new SKPaint { Color = sepColor, StrokeWidth = 1f };
+                    canvas.DrawLine(sepX, sepTop, sepX, sepBottom, sepPaint);
                 }
 
-                Column c = _columns[ci];
-                int lw = colLabelW[ci], pw = colPctW[ci], rw = colRemainW[ci];
-                int prg = rw > 0 ? Sc(PctRemainGap) : 0;
-                if (c.Secondary is null)
+                Column col = _columns[ci];
+                DrawCell(canvas, col.Primary, curX, row1, rowH, colLabelW[ci], barW, barH, labelGap, barPctGap, colPctW[ci], colRemainW[ci],
+                    font, boldFont, trackColor, textColor, mutedColor, warnColor, errorColor);
+
+                if (col.Secondary is not null)
                 {
-                    int centeredY = (_height - rowH) / 2;
-                    DrawCell(g, font, boldFont, c.Primary, x, centeredY, rowH, lw, labelGap, barW, barH, barPctGap, pw,
-                        prg, rw, trackColor, dark);
+                    DrawCell(canvas, col.Secondary, curX, row2, rowH, colLabelW[ci], barW, barH, labelGap, barPctGap, colPctW[ci], colRemainW[ci],
+                        font, boldFont, trackColor, textColor, mutedColor, warnColor, errorColor);
                 }
-                else
-                {
-                    DrawCell(g, font, boldFont, c.Primary, x, row1, rowH, lw, labelGap, barW, barH, barPctGap, pw,
-                        prg, rw, trackColor, dark);
-                    DrawCell(g, font, boldFont, c.Secondary, x, row2, rowH, lw, labelGap, barW, barH, barPctGap, pw,
-                        prg, rw, trackColor, dark);
-                }
-                x += colCellW[ci] + colGap;
+
+                curX += colCellW[ci] + colGap;
             }
+
+            canvas.Flush();
         }
 
         _lastRemainSig = RemainingSignature();
-        PushBitmap(bmp);
+        PresentBitmap(bmp);
     }
 
     private void DrawCell(
-        Graphics g, Font font, Font boldFont, Cell cell, int x, int top, int rowH,
-        int labelW, int labelGap, int barW, int barH, int barPctGap, int pctW,
-        int pctRemainGap, int remainW,
-        Color trackColor,
-        bool dark)
+        SKCanvas canvas,
+        Cell cell,
+        int x,
+        int y,
+        int rowH,
+        int labelW,
+        int barW,
+        int barH,
+        int labelGap,
+        int barPctGap,
+        int pctW,
+        int remainW,
+        SKFont font,
+        SKFont boldFont,
+        SKColor trackColor,
+        SKColor textColor,
+        SKColor mutedColor,
+        SKColor warnColor,
+        SKColor errorColor)
     {
-        Color textColor = ThemeTextColor(cell.LabelColor, dark);
-        using var labelFmt = new StringFormat(StringFormat.GenericTypographic)
-        {
-            Alignment = StringAlignment.Near,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap,
-        };
-        // Window label (5h / 7d / Auto …) painted in the provider's bright accent —
-        // the color identifies the provider now that there's no text prefix.
-        using var labelBrush = new SolidBrush(textColor);
-        g.DrawString(cell.Label, font, labelBrush, new RectangleF(x, top, labelW, rowH), labelFmt);
+        SKFontMetrics fm = font.Metrics;
+        float baseline = y + (rowH - (fm.Descent + fm.Ascent)) / 2f;
 
-        // Bar track.
-        int barX = x + labelW + labelGap;
-        int barY = top + (rowH - barH) / 2;
-        using (var track = new SolidBrush(trackColor))
-            FillRounded(g, track, barX, barY, barW, barH);
+        using (var labelPaint = new SKPaint { IsAntialias = true, Color = ToSk(cell.LabelColor) })
+            canvas.DrawText(cell.Label, x, baseline, font, labelPaint);
 
-        // Bar fill (accent), only when we have a real percentage.
-        if (!cell.IsError && cell.Percent is double pct)
+        int bx = x + labelW + labelGap;
+        int by = y + (rowH - barH) / 2;
+        float radius = Math.Max(1.5f, barH / 2f);
+
+        using (var trackPaint = new SKPaint { IsAntialias = true, Color = trackColor, Style = SKPaintStyle.Fill })
+            canvas.DrawRoundRect(new SKRect(bx, by, bx + barW, by + barH), radius, radius, trackPaint);
+
+        if (!cell.IsError && cell.Percent is double pct && pct > 0)
         {
-            double frac = Math.Clamp(pct / 100.0, 0, 1);
-            int fillW = (int)Math.Round(barW * frac);
-            if (fillW > 0)
-                using (var fill = new SolidBrush(cell.Accent))
-                    FillRounded(g, fill, barX, barY, fillW, barH);
+            float fillW = Math.Clamp((float)(barW * (pct / 100.0)), 0f, barW);
+            using var fillPaint = new SKPaint { IsAntialias = true, Color = ToSk(cell.Accent), Style = SKPaintStyle.Fill };
+            canvas.DrawRoundRect(new SKRect(bx, by, bx + fillW, by + barH), radius, radius, fillPaint);
         }
 
-        // All text in a provider cell uses the provider accent, contrast-tuned for the taskbar theme.
-        string pctText = PctText(cell);
+        int px = bx + barW + barPctGap;
+        string pctStr = PctText(cell);
+        SKColor pctColor = cell.IsError ? errorColor
+            : cell.Percent is double p && p <= 20 ? warnColor
+            : textColor;
+        using (var pctPaint = new SKPaint { IsAntialias = true, Color = pctColor })
+            canvas.DrawText(pctStr, px, baseline, boldFont, pctPaint);
 
-        int textX = barX + barW + barPctGap;
-
-        // Percentage right-aligned within its (per-column) width so values line up.
-        using (var pctFmt = new StringFormat(StringFormat.GenericTypographic)
-        {
-            Alignment = StringAlignment.Far,
-            LineAlignment = StringAlignment.Center,
-            FormatFlags = StringFormatFlags.NoWrap,
-        })
-        using (var pctBrush = new SolidBrush(textColor))
-            g.DrawString(pctText, boldFont, pctBrush, new RectangleF(textX, top, pctW, rowH), pctFmt);
-
-        // Reset countdown, left-aligned just after the percentage column.
         if (remainW > 0)
         {
-            string remain = RemainText(cell);
-            if (remain.Length > 0)
+            string rem = RemainText(cell);
+            if (!string.IsNullOrEmpty(rem))
             {
-                using var remainFmt = new StringFormat(StringFormat.GenericTypographic)
-                {
-                    Alignment = StringAlignment.Near,
-                    LineAlignment = StringAlignment.Center,
-                    FormatFlags = StringFormatFlags.NoWrap,
-                };
-                using var remainBrush = new SolidBrush(textColor);
-                int remainX = textX + pctW + pctRemainGap;
-                g.DrawString(remain, font, remainBrush, new RectangleF(remainX, top, remainW, rowH), remainFmt);
+                int rx = px + pctW + Sc(PctRemainGap);
+                using var remPaint = new SKPaint { IsAntialias = true, Color = mutedColor };
+                canvas.DrawText(rem, rx, baseline, font, remPaint);
             }
         }
     }
 
-    private static Color ThemeTextColor(Color color, bool dark) =>
-        Blend(color, dark ? Color.White : Color.Black, dark ? 0.34 : 0.30);
-
-    private static Color Blend(Color source, Color target, double amount)
+    private unsafe void PresentBitmap(SKBitmap bmp)
     {
-        int BlendChannel(int s, int t) => (int)Math.Round(s + (t - s) * amount);
-        return Color.FromArgb(
-            source.A,
-            BlendChannel(source.R, target.R),
-            BlendChannel(source.G, target.G),
-            BlendChannel(source.B, target.B));
-    }
-
-    private void FillRounded(Graphics g, Brush brush, int x, int y, int w, int h)
-    {
-        if (w <= 0 || h <= 0) return;
-        int r = Math.Min(Sc(2), Math.Min(w, h) / 2);
-        if (r <= 0)
-        {
-            g.FillRectangle(brush, x, y, w, h);
-            return;
-        }
-        int d = r * 2;
-        using var path = new GraphicsPath();
-        path.AddArc(x, y, d, d, 180, 90);
-        path.AddArc(x + w - d, y, d, d, 270, 90);
-        path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-        path.AddArc(x, y + h - d, d, d, 90, 90);
-        path.CloseFigure();
-        g.FillPath(brush, path);
-    }
-
-    private void PushBitmap(Bitmap bmp)
-    {
-        int w = bmp.Width, h = bmp.Height;
-
-        // UpdateLayeredWindow with AC_SRC_ALPHA needs a 32bpp DIB whose alpha
-        // byte is actually populated and premultiplied. GDI+'s GetHbitmap drops
-        // the alpha channel (the whole window then renders transparent), so we
-        // own the surface: a top-down DIB section we fill from the rendered
-        // bitmap's premultiplied pixels.
-        var bmih = new BITMAPINFOHEADER
-        {
-            biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
-            biWidth = w,
-            biHeight = -h, // top-down
-            biPlanes = 1,
-            biBitCount = 32,
-            biCompression = 0, // BI_RGB
-        };
-
         IntPtr screenDc = GetDC(IntPtr.Zero);
         IntPtr memDc = CreateCompatibleDC(screenDc);
-        IntPtr dib = CreateDIBSection(memDc, ref bmih, 0, out IntPtr bits, IntPtr.Zero, 0);
-        if (dib == IntPtr.Zero || bits == IntPtr.Zero)
-        {
-            DeleteDC(memDc);
-            ReleaseDC(IntPtr.Zero, screenDc);
-            return;
-        }
-
-        IntPtr old = SelectObject(memDc, dib);
+        IntPtr hBitmap = IntPtr.Zero;
+        IntPtr oldBitmap = IntPtr.Zero;
         try
         {
-            CopyPremultiplied(bmp, bits);
-            var size = new SIZE { cx = w, cy = h };
+            var bmi = new BITMAPINFOHEADER
+            {
+                biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = bmp.Width,
+                biHeight = -bmp.Height,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0,
+            };
+
+            hBitmap = CreateDIBSection(memDc, ref bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
+            if (hBitmap == IntPtr.Zero || bits == IntPtr.Zero)
+                return;
+
+            long byteCount = (long)bmp.Width * bmp.Height * 4;
+            Buffer.MemoryCopy((void*)bmp.GetPixels(), (void*)bits, byteCount, byteCount);
+
+            oldBitmap = SelectObject(memDc, hBitmap);
+            var size = new SIZE { cx = bmp.Width, cy = bmp.Height };
             var src = new POINT { X = 0, Y = 0 };
             var blend = new BLENDFUNCTION
             {
@@ -627,110 +525,93 @@ internal sealed class TaskbarWidget : IDisposable
                 SourceConstantAlpha = 255,
                 AlphaFormat = AC_SRC_ALPHA,
             };
-            // pptDst = null: keep the position set by MoveWindow; only size+content change.
-            UpdateLayeredWindow(_window.Handle, screenDc, IntPtr.Zero, ref size,
-                memDc, ref src, 0, ref blend, ULW_ALPHA);
+            UpdateLayeredWindow(_window.Handle, screenDc, IntPtr.Zero, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
         }
         finally
         {
-            SelectObject(memDc, old);
-            DeleteObject(dib);
+            if (oldBitmap != IntPtr.Zero)
+                SelectObject(memDc, oldBitmap);
+            if (hBitmap != IntPtr.Zero)
+                DeleteObject(hBitmap);
             DeleteDC(memDc);
             ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
 
-    // Copies bmp (straight-alpha BGRA) into dst, premultiplying each pixel for
-    // AC_SRC_ALPHA. Fully transparent pixels become alpha 1 (invisible but still
-    // hit-testable) so the whole widget can be dragged / right-clicked.
-    private static void CopyPremultiplied(Bitmap bmp, IntPtr dst)
+    private IntPtr? HandleMessage(int msg, IntPtr wParam, IntPtr lParam)
     {
-        int w = bmp.Width, h = bmp.Height;
-        BitmapData data = bmp.LockBits(
-            new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
+        if (msg == WM_TASKBARCREATED)
         {
-            int bytes = Math.Abs(data.Stride) * h;
-            byte[] buf = new byte[bytes];
-            Marshal.Copy(data.Scan0, buf, 0, bytes);
-            for (int i = 0; i < bytes; i += 4)
+            _embedded = false;
+            if (_visible)
+                RefreshVisual();
+            return IntPtr.Zero;
+        }
+
+        switch (msg)
+        {
+            case WM_LBUTTONDOWN:
             {
-                byte a = buf[i + 3];
-                if (a == 0)
-                {
-                    buf[i] = 0; buf[i + 1] = 0; buf[i + 2] = 0; buf[i + 3] = 1;
-                }
-                else if (a != 255)
-                {
-                    buf[i] = (byte)(buf[i] * a / 255);
-                    buf[i + 1] = (byte)(buf[i + 1] * a / 255);
-                    buf[i + 2] = (byte)(buf[i + 2] * a / 255);
-                }
+                (int cx, _) = NativeMessageWindow.GetCursorPosition();
+                _dragging = true;
+                _dragMoved = false;
+                _dragStartCursorX = cx;
+                _dragStartOffset = _offset;
+                SetCapture(_window.Handle);
+                return IntPtr.Zero;
             }
-            Marshal.Copy(buf, 0, dst, bytes);
+            case WM_MOUSEMOVE:
+            {
+                if (_dragging && ((long)wParam & MK_LBUTTON) != 0)
+                {
+                    (int cx, _) = NativeMessageWindow.GetCursorPosition();
+                    int deltaPx = _dragStartCursorX - cx;
+                    if (!_dragMoved && Math.Abs(deltaPx) >= Sc(DragThresholdDip))
+                        _dragMoved = true;
+                    if (_dragMoved)
+                    {
+                        int nextOffset = Math.Max(0, _dragStartOffset + (int)Math.Round(deltaPx / _scale));
+                        if (nextOffset != _offset)
+                        {
+                            _offset = nextOffset;
+                            Position();
+                        }
+                    }
+                }
+                return IntPtr.Zero;
+            }
+            case WM_LBUTTONUP:
+            {
+                if (_dragging)
+                {
+                    _dragging = false;
+                    ReleaseCapture();
+                    if (_dragMoved)
+                        _onOffsetChanged(_offset);
+                    else
+                        _onLeftClick();
+                }
+                return IntPtr.Zero;
+            }
+            case WM_RBUTTONUP:
+            case WM_CONTEXTMENU:
+            {
+                (int cx, int cy) = NativeMessageWindow.GetCursorPosition();
+                _onRightClick?.Invoke(cx, cy);
+                return IntPtr.Zero;
+            }
+            case WM_DISPLAYCHANGE:
+            case WM_DPICHANGED:
+            case WM_DPICHANGED_BEFOREPARENT:
+            case WM_DPICHANGED_AFTERPARENT:
+            {
+                if (_visible)
+                    RefreshVisual();
+                return IntPtr.Zero;
+            }
         }
-        finally
-        {
-            bmp.UnlockBits(data);
-        }
-    }
 
-    private void OnMouseDown()
-    {
-        GetCursorPos(out POINT p);
-        _dragging = true;
-        _dragMoved = false;
-        _dragStartCursorX = p.X;
-        _dragStartOffset = _offset;
-        SetCapture(_window.Handle);
-    }
-
-    private void OnMouseMove(int wParam)
-    {
-        if (!_dragging || (wParam & MK_LBUTTON) == 0)
-            return;
-        GetCursorPos(out POINT p);
-        int dxPx = p.X - _dragStartCursorX;
-        if (!_dragMoved && Math.Abs(dxPx) < Sc(DragThresholdDip))
-            return;
-        _dragMoved = true;
-        // The widget sits left of the tray; dragging it left (negative dx)
-        // grows the offset (pushes it further from the tray).
-        int dxDip = (int)Math.Round(dxPx / _scale);
-        _offset = Math.Max(0, _dragStartOffset - dxDip);
-        Position();
-    }
-
-    private void OnMouseUp()
-    {
-        if (!_dragging)
-            return;
-        _dragging = false;
-        ReleaseCapture();
-        if (_dragMoved)
-            _onOffsetChanged(_offset);
-        else
-            _onLeftClick();
-    }
-
-    private void ShowMenu()
-    {
-        if (_menu is null) return;
-        // A child/no-activate window can't take the foreground itself, so we
-        // borrow a hidden top-level owner — same trick the tray icon uses — to
-        // make the menu dismiss correctly on an outside click.
-        SetForegroundWindow(_menuOwner.Handle);
-        GetCursorPos(out POINT p);
-        _menu.Show(p.X, p.Y);
-    }
-
-    private void OnTaskbarCreated()
-    {
-        // Explorer restarted: our embed and registration are gone. Re-embed and
-        // re-render if we're supposed to be visible.
-        _embedded = false;
-        if (_visible)
-            RefreshVisual();
+        return null;
     }
 
     public void Dispose()
@@ -738,69 +619,6 @@ internal sealed class TaskbarWidget : IDisposable
         if (_disposed) return;
         _disposed = true;
         _repositionTimer.Stop();
-        _repositionTimer.Dispose();
-        ShowWindow(_window.Handle, SW_HIDE);
-        _window.DestroyHandle();
-        _menuOwner.DestroyHandle();
-    }
-
-    /// The layered widget surface. All painting goes through UpdateLayeredWindow,
-    /// so this window never handles WM_PAINT; it only routes mouse + shell messages.
-    private sealed class WidgetWindow : NativeWindow
-    {
-        private readonly TaskbarWidget _owner;
-
-        public WidgetWindow(TaskbarWidget owner)
-        {
-            _owner = owner;
-            CreateHandle(new CreateParams
-            {
-                Caption = "JeekTaskbarWidget",
-                Style = WS_POPUP,
-                ExStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                X = 0,
-                Y = 0,
-                Width = 10,
-                Height = 10,
-            });
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            switch (m.Msg)
-            {
-                case WM_LBUTTONDOWN:
-                    _owner.OnMouseDown();
-                    return;
-                case WM_MOUSEMOVE:
-                    _owner.OnMouseMove((int)m.WParam);
-                    return;
-                case WM_LBUTTONUP:
-                    _owner.OnMouseUp();
-                    return;
-                case WM_RBUTTONUP:
-                case WM_CONTEXTMENU:
-                    _owner.ShowMenu();
-                    return;
-                case WM_DISPLAYCHANGE:
-                case WM_DPICHANGED:
-                case WM_DPICHANGED_BEFOREPARENT:
-                case WM_DPICHANGED_AFTERPARENT:
-                    _owner.NotifyDisplayChanged();
-                    return;
-                default:
-                    if (m.Msg == WM_TASKBARCREATED)
-                        _owner.OnTaskbarCreated();
-                    break;
-            }
-            base.WndProc(ref m);
-        }
-    }
-
-    /// Hidden top-level window used only as the foreground owner when showing the
-    /// shared context menu (see ShowMenu).
-    private sealed class MenuOwnerWindow : NativeWindow
-    {
-        public MenuOwnerWindow() => CreateHandle(new CreateParams { Caption = "JeekTaskbarWidgetMenuOwner" });
+        _window.Dispose();
     }
 }

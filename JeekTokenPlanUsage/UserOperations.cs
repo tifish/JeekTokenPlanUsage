@@ -1,3 +1,4 @@
+using Avalonia;
 using JeekTokenPlanUsage.Resources;
 using JeekTools;
 
@@ -6,28 +7,30 @@ namespace JeekTokenPlanUsage;
 public sealed partial class TrayApplicationContext
 {
     private McpOperationState? _operation;
-    private ConfirmationForm? _confirmationForm;
+    private ConfirmationWindow? _confirmationWindow;
     private bool UserOperationBusy => _operation?.Status is "checking" or "downloading" or "awaiting_user" or "installing";
+
+    internal ConfirmationWindow? ActiveConfirmationWindow => _confirmationWindow;
 
     private void SetOperationStatus(string status, string message) =>
         _operation = _operation! with { Status = status, Message = message };
 
-    private async Task<DialogResult> AskUserAsync(string title, string message, string yes, string no, string? cancel = null)
+    private async Task<ConfirmationChoice> AskUserAsync(string title, string message, string yes, string no, string? cancel = null)
     {
         SetOperationStatus("awaiting_user", message);
-        using var form = new ConfirmationForm(title, message, yes, no, cancel);
-        _confirmationForm = form;
-        WindowActivation.ShowAndActivate(form, Cursor.Position);
-        try { return await form.Completion; }
-        finally { _confirmationForm = null; }
+        var window = new ConfirmationWindow(title, message, yes, no, cancel);
+        _confirmationWindow = window;
+        WindowActivation.ShowAndActivate(window, CurrentCursorPoint());
+        try { return await window.Completion; }
+        finally { _confirmationWindow = null; }
     }
 
     private void SwitchStorageMode(SettingsStorageMode mode, string? customRoot = null)
     {
         if (UserOperationBusy)
         {
-            if (_confirmationForm is { IsDisposed: false })
-                WindowActivation.ShowAndActivate(_confirmationForm, Cursor.Position);
+            if (_confirmationWindow is not null)
+                WindowActivation.ShowAndActivate(_confirmationWindow, CurrentCursorPoint());
             return;
         }
         _ = SwitchStorageModeAsync(mode, customRoot);
@@ -47,20 +50,20 @@ public sealed partial class TrayApplicationContext
                 SetOperationStatus("completed", "Storage location is unchanged.");
                 return;
             }
-            DialogResult choice = await AskUserAsync(Strings.Storage_MoveConfigTitle,
+            ConfirmationChoice choice = await AskUserAsync(Strings.Storage_MoveConfigTitle,
                 string.Format(Strings.Storage_MoveConfigFormat, oldRoot, newRoot),
                 Strings.Action_Move, Strings.Action_UseLocation, Strings.Proxy_Cancel);
-            if (_disposed || choice == DialogResult.Cancel)
+            if (_disposed || choice == ConfirmationChoice.Cancel)
             {
                 SetOperationStatus("cancelled", "Storage change cancelled.");
                 return;
             }
-            bool moveFiles = choice == DialogResult.Yes;
+            bool moveFiles = choice == ConfirmationChoice.Yes;
             if (!moveFiles && _settings.StorageMode == SettingsStorageMode.Portable && mode != SettingsStorageMode.Portable)
             {
                 choice = await AskUserAsync(Strings.Storage_MoveConfigTitle, Strings.Storage_PortableMustMove,
                     Strings.Action_Move, Strings.Proxy_Cancel);
-                if (_disposed || choice != DialogResult.Yes)
+                if (_disposed || choice != ConfirmationChoice.Yes)
                 {
                     SetOperationStatus("cancelled", "Storage change cancelled.");
                     return;
@@ -86,8 +89,8 @@ public sealed partial class TrayApplicationContext
     {
         if (_disposed || _updateInProgress || UserOperationBusy || (!manual && _paused))
         {
-            if (manual && _confirmationForm is { IsDisposed: false })
-                WindowActivation.ShowAndActivate(_confirmationForm, Cursor.Position);
+            if (manual && _confirmationWindow is not null)
+                WindowActivation.ShowAndActivate(_confirmationWindow, CurrentCursorPoint());
             return;
         }
         _updateInProgress = true;
@@ -123,11 +126,10 @@ public sealed partial class TrayApplicationContext
 
     private async Task ConfirmUpdateInstallAsync(string package)
     {
-        DialogResult choice = await AskUserAsync(Strings.Update_FoundTitle,
+        ConfirmationChoice choice = await AskUserAsync(Strings.Update_FoundTitle,
             Strings.Update_Ready, Strings.Update_Install, Strings.Update_Later);
-        if (_disposed || choice != DialogResult.Yes)
+        if (_disposed || choice != ConfirmationChoice.Yes)
         {
-            // Keep the package and version file for the next check, including across restarts.
             SetOperationStatus("postponed", "Update retained for later installation.");
             return;
         }
@@ -136,22 +138,6 @@ public sealed partial class TrayApplicationContext
             throw new IOException("Could not save settings; update installation cancelled.");
         if (!AutoUpdate.LaunchInstall(package))
             throw new InvalidOperationException(AutoUpdate.FailureReason);
-        Application.Exit();
+        ExitApplication();
     }
-
-#if DEBUG
-    // Drive the real confirmation UI without networking or launching an updater.
-    // Debug AutoUpdater refuses installation even when Confirm is pressed.
-    private void PreviewUpdateConfirmation()
-    {
-        if (UserOperationBusy) throw new InvalidOperationException("An operation is already active.");
-        _operation = new(Guid.NewGuid().ToString("N"), "check_update", "checking", "Debug confirmation preview.");
-        _ = PreviewAsync();
-        async Task PreviewAsync()
-        {
-            try { await ConfirmUpdateInstallAsync(Path.Combine(AutoUpdate.UpdateRoot, "package")); }
-            catch (Exception ex) { SetOperationStatus("failed", ex.Message); }
-        }
-    }
-#endif
 }

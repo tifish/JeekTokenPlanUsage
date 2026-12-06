@@ -1,6 +1,9 @@
 # Build output. `bin/*` rather than `bin/` so the directory itself is
 # traversed and the AutoUpdate.ps1 exception below can re-include one file.
 bin/*
+JeekTokenPlanUsage/bin/
+Tools/*/bin/
+publish/
 obj/
 [Dd]ebug/
 [Rr]elease/

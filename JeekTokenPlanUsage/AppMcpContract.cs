@@ -1,15 +1,19 @@
+using System.Linq;
 using System.Text.Json.Nodes;
 
 namespace JeekTokenPlanUsage;
 
-/// Tool schemas for the product MCP surface. Every tool registered on the host
-/// must also appear here, or clients cannot see it. The standard object-graph
-/// tools (get_value / set_value / invoke / ...) are deliberately absent: the
-/// product surface exposes app features only, never process internals.
-internal static class ProductMcpContract
+/// Tool schemas for the unified JeekTokenPlanUsage MCP surface (identical in
+/// Debug and Release builds, 100% Native AOT compatible).
+internal static class AppMcpContract
 {
-    public static JsonArray BuildToolList() =>
-    [
+    public static JsonArray BuildToolList() => new(
+        new JsonNode?[]
+        {
+        Tool(
+            "describe",
+            "Overview of the running JeekTokenPlanUsage instance: version, pipe, open windows, storage, and log file.",
+            new JsonObject()),
         Tool(
             "get_usage",
             "Return current Claude, Codex, Antigravity, and Grok plan usage from the tray app.",
@@ -61,13 +65,13 @@ internal static class ProductMcpContract
                 {
                     ["type"] = "array",
                     ["items"] = new JsonObject { ["type"] = "string" },
-                    ["description"] = "Required by set_provider_icons. Specific tray icon ids for the provider (see allowedValues.providerIconOptions); pass [] to hide all icons for that provider.",
+                    ["description"] = "Required by set_provider_icons. Specific tray icon ids for the provider; pass [] to hide all icons for that provider.",
                 },
                 ["providers"] = new JsonObject
                 {
                     ["type"] = "array",
                     ["items"] = new JsonObject { ["type"] = "string" },
-                    ["description"] = "Required by set_provider_order. Ordered list of provider ids (omitted providers are appended in default order).",
+                    ["description"] = "Required by set_provider_order. Ordered list of provider ids.",
                 },
                 ["minutes"] = Prop("integer", "Required by set_poll_interval."),
                 ["language"] = Prop(
@@ -92,7 +96,39 @@ internal static class ProductMcpContract
                 },
             },
             required: ["action"]),
-    ];
+        Tool(
+            "visual_tree",
+            "Dump the Avalonia visual tree of an open window ('details', 'settings', 'about', or 'active').",
+            new JsonObject
+            {
+                ["window"] = Prop("string", "Target window: 'details', 'settings', 'about', or 'active' (default 'active')."),
+                ["max_depth"] = Prop("integer", "Maximum depth (default 12)."),
+            }),
+        Tool(
+            "screenshot",
+            "Render an open Avalonia window ('details', 'settings', 'about', or 'active') to PNG.",
+            new JsonObject
+            {
+                ["window"] = Prop("string", "Target window: 'details', 'settings', 'about', or 'active' (default 'active')."),
+                ["save_path"] = Prop("string", "Optional file path to also save the PNG image."),
+            }),
+        Tool(
+            "read_logs",
+            "Read the current app log tail.",
+            new JsonObject
+            {
+                ["lines"] = Prop("integer", "Lines, 1-2000 (default 200)."),
+                ["filter"] = Prop("string", "Case-insensitive filter."),
+            }),
+        Tool(
+            "probe_cli_parsers",
+            "Run built-in unit self-checks for Claude, Codex, Antigravity, Grok usage parsers and pace math.",
+            new JsonObject()),
+        Tool(
+            "probe_cli_isolation",
+            "Run built-in unit self-checks for neutral CLI working directory, empty MCP config, and fullscreen/away detection.",
+            new JsonObject()),
+        });
 
     private static JsonObject ProviderProp(string description) => new()
     {
@@ -117,7 +153,7 @@ internal static class ProductMcpContract
             ["additionalProperties"] = false,
         };
         if (required is { Length: > 0 })
-            schema["required"] = new JsonArray(required.Select(JsonNode (r) => r).ToArray());
+            schema["required"] = new JsonArray(required.Select(r => (JsonNode)JsonValue.Create(r)!).ToArray());
         return new JsonObject
         {
             ["name"] = name,

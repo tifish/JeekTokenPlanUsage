@@ -3,12 +3,12 @@
 ## Rules
 
 - After finishing a feature or fixing a bug
-  - Add any interface it needs for testing to the debug MCP interface.
-  - Automatically build and launch the program **as Debug** (e.g. `Run.cmd` or `dotnet build` without `-c Release`). Debug MCP only listens in Debug builds.
-    - Do **not** use root `Build.cmd` for this loop: it is the **Release** ship script (cleans `bin`, strips PDBs). Use it for packaging/deploy, not agent feature testing.
+  - Add any interface it needs for testing to the unified MCP interface (`AppMcpServer` / `AppMcpContract`).
+  - Automatically build and launch the program **as Debug** (e.g. `Run.cmd` or `dotnet build` without `-c Release`).
+    - Do **not** use root `Build.cmd` for this loop: it is the **Release** Native AOT publish script (outputs to `publish\`). Use it for packaging/deploy, not agent feature testing.
     - If the program from the current worktree is already running, kill only the process whose executable path matches this worktree, then run it again. Leave Debug instances from other worktrees running.
     - Launch the Debug executable on the user's interactive desktop via `windows-mcp` (detached via `explorer.exe` so agent/server restarts do not terminate it).
-  - Use the current worktree's Debug MCP (`JeekTokenPlanUsageDebugMcp.cmd` at the repo root, which starts the fixed per-user `JeekTokenPlanUsageMcp.exe` with `--surface debug --app <this worktree\bin\JeekTokenPlanUsage.exe>` and forwards stdio to this worktree's named pipe) to test the feature or bug, if anything wrong, try to fix it and test again, until all done.
+  - Use the current worktree's MCP adapter (`JeekTokenPlanUsageDebugMcp.cmd` at the repo root, which starts the fixed per-user `JeekTokenPlanUsageMcp.exe` with `--app <this worktree\bin\JeekTokenPlanUsage.exe>` and forwards stdio to this worktree's named pipe) to test the feature or bug, if anything wrong, try to fix it and test again, until all done.
   - Automatically commit and push changes after verification passes.
 - When reading code, logs and the Debug MCP are not enough to locate a problem, use a debugger:
   - Use netcoredbg on the Debug build to set breakpoints, step, and inspect variables; feed it a command script via stdin, and drive the program to the breakpoint through the Debug MCP.
@@ -25,7 +25,7 @@ Agents talk to a running instance over a Windows named pipe, never a TCP port. T
 
 - **Stable adapter path.** Agents launch `%LocalAppData%\JeekTokenPlanUsage\Mcp\JeekTokenPlanUsageMcp.exe` (product configs) or this worktree's root `JeekTokenPlanUsageDebugMcp.cmd` (Debug only; keep it out of `bin\`), not `bin\JeekTokenPlanUsageMcp.exe`. The file under `bin\` is only the build output the app copies to the fixed path on startup; a running agent must not lock it, or rebuilds fail. Do not install the fixed adapter during the build step.
 - **Debug routing.** The debug launcher passes `--surface debug --app <this worktree\bin\JeekTokenPlanUsage.exe>`. The adapter derives the worktree instance id from that app directory (or uses HKCU registration) so parallel Debug worktrees never answer for each other. It reconnects on its own when the app restarts.
-- **Two surfaces, never merged.** `--surface debug` exposes the object graph, visual tree, and probes, and only listens in Debug builds. `--surface product` exposes the app's own features to a user's agent and ships in Release. The debug `invoke` tool can call anything in the process, so it must never be reachable from a user's agent.
+- **Single unified AOT-safe surface.** Both Debug and Release builds expose the exact same MCP tool surface over `JeekTokenPlanUsage.Mcp` (instance-scoped in Debug, bare pipe name in Release). No reflection-based object-graph tools (`get_value`/`set_value`/`invoke`/`list_members`).
 - **Register a tool in two places**: the handler on the host, and its schema in the surface's contract class. A tool missing from the contract is invisible to clients.
 - **Secrets are write-only.** No tool returns a password, a passphrase, or an encrypted blob — only `hasPassword`-style booleans. Build responses from an explicit field whitelist, never by serializing a model, so a field added later cannot leak.
 - **Anything that needs the user happens in the GUI.** Secrets the user must type are entered there, never as tool arguments; destructive actions are confirmed there. Activate the window and return a status the agent can poll (`awaiting_user`) rather than blocking a tool call indefinitely.

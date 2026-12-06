@@ -3,9 +3,9 @@ using System.Text;
 
 namespace JeekTokenPlanUsage;
 
-/// Build / instance identity for the MCP endpoints. Debug builds suffix the
-/// pipe names with a hash of the executable directory so parallel worktree
-/// instances stay isolated; Release registers the bare names.
+/// Build / instance identity for the unified MCP endpoint. Debug builds suffix
+/// the pipe name and mutex with a hash of the executable directory so parallel
+/// worktree instances stay isolated; Release registers the bare names.
 internal static class AppInstance
 {
     public static bool IsDebugBuild { get; } =
@@ -24,9 +24,6 @@ internal static class AppInstance
             releaseGuid.ToString("D") + McpPipeNames.InstanceId(AppContext.BaseDirectory))).AsSpan(0, 16))
         : releaseGuid;
 
-    public static string DebugMcpPipeName { get; } =
-        McpPipeNames.Debug(IsDebugBuild ? McpPipeNames.InstanceId(AppContext.BaseDirectory) : null);
-
-    public static string ProductMcpPipeName { get; } =
-        McpPipeNames.Product(IsDebugBuild ? McpPipeNames.InstanceId(AppContext.BaseDirectory) : null);
+    public static string McpPipeName { get; } =
+        McpPipeNames.ForCurrentBuild(AppContext.BaseDirectory);
 }
