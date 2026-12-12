@@ -102,6 +102,7 @@ internal static class Strings
     public static string Update_FoundBodyFormat => Get(nameof(Update_FoundBodyFormat));
     public static string Update_NoneTitle => Get(nameof(Update_NoneTitle));
     public static string Update_NoneBody => Get(nameof(Update_NoneBody));
+    public static string Update_CheckFailed => Get(nameof(Update_CheckFailed));
     public static string Update_FailedFormat => Get(nameof(Update_FailedFormat));
 
     public static string Notify_Title => Get(nameof(Notify_Title));

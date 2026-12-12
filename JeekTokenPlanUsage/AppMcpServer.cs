@@ -47,6 +47,7 @@ internal static class AppMcpServer
         host.AddTool("ui_action", BuildUiActionToolResultAsync);
         host.AddTool("visual_tree", VisualTreeAsync);
         host.AddTool("screenshot", ScreenshotAsync);
+        host.AddTool("probe_update_manifest", _ => ProbeUpdateManifestAsync());
         host.AddTool("probe_cli_parsers", _ => Task.FromResult(ProbeCliParsers()));
         host.AddTool("probe_cli_isolation", _ => Task.FromResult(ProbeCliIsolation()));
 
@@ -241,6 +242,27 @@ internal static class AppMcpServer
 
         foreach (Visual child in visual.GetVisualChildren())
             AppendVisual(sb, child, depth + 1, maxDepth, ref count);
+    }
+
+    private static async Task<JsonObject> ProbeUpdateManifestAsync()
+    {
+        var data = new JsonObject();
+        try
+        {
+            var (manifest, source) = await AutoUpdate.ProbeManifestAsync().ConfigureAwait(false);
+            data["source"] = source.Name;
+            data["version"] = manifest.Version;
+        }
+        catch (HttpRequestException ex)
+        {
+            data["error"] = ex.Message;
+        }
+        return new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = data.ToJsonString() }),
+            ["structuredContent"] = data,
+            ["isError"] = data.ContainsKey("error"),
+        };
     }
 
     private static JsonObject ProbeCliParsers()

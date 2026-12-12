@@ -121,6 +121,10 @@ internal static class AppMcpContract
                 ["filter"] = Prop("string", "Case-insensitive filter."),
             }),
         Tool(
+            "probe_update_manifest",
+            "Check the configured update mirrors and report the selected source and version without downloading a package or installing.",
+            new JsonObject()),
+        Tool(
             "probe_cli_parsers",
             "Run built-in unit self-checks for Claude, Codex, Antigravity, Grok usage parsers and pace math.",
             new JsonObject()),

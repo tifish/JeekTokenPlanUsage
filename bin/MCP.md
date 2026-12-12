@@ -63,6 +63,7 @@ Both Debug and Release builds expose the same AOT-safe MCP surface over `JeekTok
 - `get_ui_state` / `ui_action` — UI state inspection and tray-menu-equivalent automation actions.
 - `visual_tree` / `screenshot` — Avalonia visual tree dump and PNG rendering of `details`, `settings`, `about`, `confirmation`, or `active` windows.
 - `read_logs` — tail of the rolling log file.
+- `probe_update_manifest` — fetch only the release manifest using the app proxy and retry policy. Reports the selected source and version or sanitized failures. Works in Debug without staging or installing.
 - `probe_cli_parsers` / `probe_cli_isolation` — built-in AOT-safe self-checks for CLI usage parsers, pace math, and process isolation.
 
 ### `get_usage`

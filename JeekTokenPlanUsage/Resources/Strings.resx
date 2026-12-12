@@ -233,6 +233,9 @@ Choose No to only change the setting and leave files in their current location.<
   <data name="Update_NoneBody" xml:space="preserve">
     <value>You're on the latest version.</value>
   </data>
+  <data name="Update_CheckFailed" xml:space="preserve">
+    <value>Could not get version information from GitHub or CNB. Check your network and proxy settings and try again later. See the log for details.</value>
+  </data>
   <data name="Update_FailedFormat" xml:space="preserve">
     <value>Update failed: {0}</value>
   </data>

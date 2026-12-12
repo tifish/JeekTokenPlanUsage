@@ -233,6 +233,9 @@
   <data name="Update_NoneBody" xml:space="preserve">
     <value>已是最新版本。</value>
   </data>
+  <data name="Update_CheckFailed" xml:space="preserve">
+    <value>无法从 GitHub 或 CNB 获取版本信息。请检查网络和代理设置，稍后重试。详细原因见日志。</value>
+  </data>
   <data name="Update_FailedFormat" xml:space="preserve">
     <value>更新失败：{0}</value>
   </data>

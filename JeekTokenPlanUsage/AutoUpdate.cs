@@ -48,6 +48,8 @@ public static class AutoUpdate
         manifestFileName: ManifestFileName,
         packageFileName: PackageFileName);
 
+    public static int LocalBuild { get; } = UpdateVersion.ReadEntryAssemblyMajor();
+
     private static readonly AppUpdateClient Client = new(new UpdateOptions
     {
         Sources = DefaultSources,
@@ -55,12 +57,16 @@ public static class AutoUpdate
         StagingRoot = UpdateRoot,
         PreferredSourceCachePath = PreferredSourceCachePath,
         UserAgent = $"JeekTokenPlanUsage/{LocalBuild}",
+        ManifestTimeout = TimeSpan.FromSeconds(8),
+        ManifestRetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3)],
         Disabled = IsDebugBuild,
     });
 
     private static UpdateCheckResult? _lastCheck;
 
-    public static int LocalBuild { get; } = UpdateVersion.ReadEntryAssemblyMajor();
+    internal static Task<(ReleaseManifest Manifest, UpdateSource Source)> ProbeManifestAsync() =>
+        Client.FetchManifestAsync();
+
     public static int LocalCommitCount => LocalBuild;
     public static int RemoteCommitCount { get; private set; }
     public static string FailureReason { get; private set; } = "";

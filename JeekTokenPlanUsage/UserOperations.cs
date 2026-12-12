@@ -108,7 +108,11 @@ public sealed partial class TrayApplicationContext
                 await ConfirmUpdateInstallAsync(package);
             }
             else if (outcome == UpdateCheckOutcome.Failed)
-                throw new InvalidOperationException(AutoUpdate.FailureReason);
+            {
+                Log.Warn($"Update failed: {AutoUpdate.FailureReason}");
+                SetOperationStatus("failed", AutoUpdate.FailureReason);
+                ShowUpdateToast(Strings.Update_NoneTitle, Strings.Update_CheckFailed);
+            }
             else
             {
                 SetOperationStatus("completed", "No update is available (or updates are disabled for this build).");
