@@ -29,22 +29,53 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      - name: Setup .NET
+      - name: Select .NET 10 SDK
+        id: sdk
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"10.0.100","rollForward":"latestFeature","allowPrerelease":false}}' | Set-Content global.json
+          if ((Get-Command dotnet -ErrorAction SilentlyContinue) -and
+              (dotnet --list-sdks | Where-Object { $_ -match '^10\.0\.\d+ ' })) {
+            "installed=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Install missing .NET SDK
+        if: steps.sdk.outputs.installed != 'true'
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
 
       - name: Compute version
-        shell: bash
+        id: version
+        shell: pwsh
         run: |
-          count=$(git rev-list --count HEAD)
-          echo "VERSION=$count" >> "$GITHUB_ENV"
-          echo "DISPLAY_VERSION=v$count" >> "$GITHUB_ENV"
+          $count = git rev-list --count HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Cannot compute version" }
+          "VERSION=$count" >> $env:GITHUB_ENV
+          "DISPLAY_VERSION=v$count" >> $env:GITHUB_ENV
+          $sdk = dotnet --version
+          if ($LASTEXITCODE -ne 0 -or $sdk -notmatch '^10\.0\.\d+$') { throw "Expected stable .NET 10 SDK" }
+          "sdk=$sdk" >> $env:GITHUB_OUTPUT
+          "NUGET_PACKAGES=$env:RUNNER_TEMP\nuget-packages" >> $env:GITHUB_ENV
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}\nuget-packages
+          key: nuget-win-x64-${{ steps.version.outputs.sdk }}-${{ hashFiles('**/*.csproj', '**/Directory.*.props', '**/Directory.*.targets', '**/packages.lock.json') }}
 
       - name: Publish Release (Native AOT)
+        shell: pwsh
         run: |
+          # The adapter shares source files only. Keep both publish directories isolated.
+          $adapter = Start-Job -ScriptBlock {
+            dotnet publish Tools\JeekTokenPlanUsageMcp\JeekTokenPlanUsageMcp.csproj -c Release -r win-x64 -p:PublishAot=true -o publish-mcp
+            if ($LASTEXITCODE -ne 0) { throw "MCP publish failed" }
+          }
           dotnet publish ${{ env.PROJECT_NAME }}\${{ env.PROJECT_NAME }}.csproj -c Release -r win-x64 -p:PublishAot=true -p:Version=${{ env.VERSION }}.0.0 -o publish
-          dotnet publish Tools\${{ env.PROJECT_NAME }}Mcp\${{ env.PROJECT_NAME }}Mcp.csproj -c Release -r win-x64 -p:PublishAot=true -o publish
+          if ($LASTEXITCODE -ne 0) { throw "Application publish failed" }
+          Receive-Job $adapter -Wait -AutoRemoveJob -ErrorAction Stop
+          Copy-Item publish-mcp\* publish\ -Recurse -Force
 
       - name: Package
         shell: pwsh
