@@ -920,15 +920,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
 
     private static void ApplyUiCulture(string code)
     {
-        try
-        {
-            var culture = string.IsNullOrEmpty(code)
-                ? Program.SystemUiCulture
-                : CultureInfo.GetCultureInfo(code);
-            CultureInfo.DefaultThreadCurrentUICulture = culture;
-            Thread.CurrentThread.CurrentUICulture = culture;
-        }
-        catch (CultureNotFoundException) { }
+        Strings.ApplyLanguage(code);
     }
 
     private void RelocalizeMenu()

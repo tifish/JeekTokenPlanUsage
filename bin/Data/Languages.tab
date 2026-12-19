@@ -1,0 +1,153 @@
+	en	zh
+en	English	英文
+zh	Chinese	中文
+Menu_Pause	Pause	暂停
+Menu_RefreshNow	Refresh now	立即刷新
+Menu_RunAtStartup	Run at startup	开机启动
+Menu_Settings	Settings…	设置…
+Settings_Title	Settings	设置
+Settings_TabGeneral	General	常规
+Settings_TabProviders	Providers & icons	Provider 与图标
+Settings_TabNetwork	Network & storage	网络与存储
+Settings_GeneralDescription	Configure startup, notifications, polling, appearance, and updates.	配置开机启动、提醒通知、轮询间隔、外观与更新行为。
+Settings_NetworkSection	Proxy	代理
+Settings_NetworkDescription	Choose how outbound requests connect to provider endpoints.	选择访问各 Provider 接口时使用的网络代理方式。
+Settings_StorageSection	Settings storage	设置存储
+Settings_StorageDescription	Choose where roaming settings are stored. Changing the location asks whether to move existing files.	选择漫游配置的保存位置。修改位置后将询问是否移动现有配置文件。
+Settings_DisableMirrorDownload	Download updates directly from GitHub (skip mirrors)	直接从 GitHub 下载更新（跳过镜像）
+Settings_ProxyMode	Mode:	模式：
+Settings_StorageMode	Location:	位置：
+Settings_StorageFolder	Folder:	目录：
+Settings_StorageConfigPathLabel	Config path:	配置路径：
+Settings_Browse	Browse…	浏览…
+Settings_ProxyHostRequired	Please enter a proxy host when using a custom proxy.	使用自定义代理时请填写代理地址。
+Settings_CustomStorageRequired	Please choose a folder when using custom storage.	使用自定义目录存储时请选择一个文件夹。
+DisplaySettings_Title	Providers & icons	Provider 与图标
+DisplaySettings_Description	Choose which providers to monitor and which specific tray icons to display.	选择要显示的 Provider 以及在系统托盘中具体显示的图标。
+DisplaySettings_ProviderColumn	Provider	Provider
+DisplaySettings_IconsColumn	Tray icons	托盘图标
+DisplaySettings_HideAllIcons	Hide all icons	隐藏全部图标
+DisplaySettings_ShowAllIcons	Show all icons	显示全部图标
+DisplaySettings_Ok	OK	确定
+DisplaySettings_Cancel	Cancel	取消
+IconLabel_Session	5h · Session	5h · 5小时
+IconLabel_Weekly	7d · Weekly	7d · 每周
+IconLabel_Gemini5h	Gemini · 5h	Gemini · 5小时
+IconLabel_GeminiWeekly	Gemini · 7d	Gemini · 每周
+IconLabel_ClaudeGpt5h	Claude & GPT · 5h	Claude & GPT · 5小时
+IconLabel_ClaudeGptWeekly	Claude & GPT · 7d	Claude & GPT · 每周
+Menu_RefreshInterval	Refresh interval	刷新间隔
+Menu_Language	Language	语言
+Menu_LanguageAuto	System default	跟随系统
+Menu_EnableNotifications	Enable threshold notifications	启用阈值通知
+Menu_ShowTaskbarWidget	Show widget on taskbar	在任务栏显示组件
+Menu_StorageMode	Settings storage	设置存储
+Menu_StorageAppData	AppData (roaming)	默认 (AppData)
+Menu_StoragePortable	Portable	便携
+Menu_StorageCustom	Custom folder	自定义目录
+Menu_StorageChooseCustom	Choose custom folder...	选择自定义目录...
+Menu_OpenLog	Open log file	打开日志文件
+Menu_CheckForUpdates	Check for updates	检查更新
+Menu_AutoUpdate	Auto-update	自动更新
+Menu_About	About	关于
+Menu_Exit	Exit	退出
+Menu_Proxy	Proxy	代理
+Menu_ProxySystem	System proxy	系统代理
+Menu_ProxyDirect	Direct connection	直连
+Menu_ProxyCustom	Custom proxy	自定义代理
+Menu_ProxyCustomSettings	Custom proxy settings…	自定义代理设置…
+Proxy_DialogTitle	Custom proxy	自定义代理
+Proxy_Protocol	Protocol:	协议：
+Proxy_Host	Host:	地址：
+Proxy_Port	Port:	端口：
+Proxy_Cancel	Cancel	取消
+Storage_SelectCustomFolder	Choose the folder that should contain the Config directory.	请选择用于存放 Config 目录的文件夹。
+Storage_SwitchFailedFormat	Failed to switch settings storage: {0}	切换设置存储失败：{0}
+Storage_MoveConfigTitle	Move Config data	移动 Config 数据
+Storage_MoveConfigFormat	Move existing Config data to the new location?\n\nFrom: {0}\nTo: {1}\n\nChoose No to only change the setting and leave files in their current location.	是否将现有 Config 数据移动到新位置？\n\n源：{0}\n目标：{1}\n\n选择"否"将只修改设置，文件仍保留在当前位置。
+Storage_PortableMustMove	Leaving portable mode requires moving the Config folder out of the program directory; otherwise portable mode turns itself back on at the next start. The files will be moved.	退出便携模式必须把 Config 目录移出程序目录，否则下次启动会自动变回便携模式。文件将被移动。
+About_VersionFormat	Build {0}	构建 {0}
+About_DevBuild	Development build	开发版本
+About_ProjectLink	Project home page	项目主页
+Update_FoundTitle	Update available	发现新版本
+Update_FoundBodyFormat	Restarting to install build {0}…	即将重启以安装版本 {0}…
+Update_NoneTitle	JeekTokenPlanUsage	JeekTokenPlanUsage
+Update_NoneBody	You're on the latest version.	已是最新版本。
+Update_CheckFailed	Could not get version information from GitHub or CNB. Check your network and proxy settings and try again later. See the log for details.	无法从 GitHub 或 CNB 获取版本信息。请检查网络和代理设置，稍后重试。详细原因见日志。
+Update_FailedFormat	Update failed: {0}	更新失败：{0}
+Notify_Title	Token usage warning	用量提醒
+Notify_BodyFormat	{0} {1} reached {2}%	{0} {1} 已达 {2}%
+Tray_Loading	Loading…	加载中…
+Tray_PausedSuffix	 (Paused)	（暂停）
+Tray_NoData	no data	无数据
+Tray_ResetFormat	{0} · {1}	{0} · {1}
+Tray_WeeklyLabel	7d	周
+Interval_MinutesFormat	{0} min	{0} 分钟
+Interval_HoursFormat	{0} hr	{0} 小时
+Error_FetchUsage	Failed to fetch usage	获取用量失败
+Error_NetworkFormat	Network error: {0}	网络错误: {0}
+Error_ParseFormat	Parse failed: {0}	解析失败: {0}
+Error_RateLimit429	Rate limited (429)	接口限流 (429)
+Claude_ReadCredFailed	Cannot read Claude credentials	无法读取 Claude 凭据
+Claude_TokenInvalid	Token invalid (401). Please re-login in Claude Code.	Token 失效 (401)，请在 Claude Code 中重新登录
+Claude_TokenInvalidFormat	Token invalid (401). Please re-login in {0}.	Token 失效 (401)，请在 {0} 中重新登录
+Claude_AuthRequiredTitle	Claude login required	需要重新登录 Claude
+Claude_AuthRequiredBody	Run 'claude' in a terminal, use /login, then refresh this app.	请在终端运行 'claude'，使用 /login 登录，然后刷新本应用。
+Claude_CredNotFound	Not found: ~/.claude/.credentials.json	未找到 ~/.claude/.credentials.json
+Claude_CredMissingToken	Credentials file is missing accessToken	凭据文件缺少 accessToken
+Claude_ReadCredFailedFormat	Failed to read credentials: {0}	读取凭据失败: {0}
+Claude_MessagesNoHeaderFormat	messages[{0}] HTTP {1} with no rate-limit headers	messages[{0}] HTTP {1} 且无 rate-limit 头
+Claude_MessagesFallbackFailed	messages fallback failed	messages fallback 失败
+Codex_CurlNotFound	curl.exe not found	未找到 curl.exe
+Codex_ReadCredFailed	Cannot read Codex credentials	无法读取 Codex 凭据
+Codex_CurlFailedFormat	curl failed ({0}): {1}	curl 失败({0}): {1}
+Codex_TokenInvalid	Token invalid (401). Please re-login Codex.	Token 失效 (401)，请重新登录 Codex
+Codex_ReadAuthFailedFormat	Failed to read Codex auth: {0}	读取 Codex 凭据失败：{0}
+Codex_AuthRequiredTitle	Codex login required	需要重新登录 Codex
+Codex_AuthRequiredBody	Run 'codex' in a terminal and sign in, then refresh this app.	请在终端运行 'codex' 并完成登录，然后刷新本应用。
+Codex_ResponseMissingRateLimit	Response is missing rate_limit	响应缺少 rate_limit
+Codex_AuthNotFound	Not found: ~/.codex/auth.json	未找到 ~/.codex/auth.json
+Codex_AuthMissingToken	Credentials missing access_token (please log in to Codex)	凭据缺少 access_token (请登录 Codex)
+Grok_ReadCredFailed	Cannot read Grok credentials	无法读取 Grok 凭据
+Grok_TokenInvalid	Token invalid (401). Please re-login with 'grok login'.	Token 失效 (401)，请运行 grok login 重新登录
+Grok_ReadAuthFailedFormat	Failed to read Grok auth: {0}	读取 Grok 凭据失败: {0}
+Grok_AuthRequiredTitle	Grok login required	需要登录 Grok
+Grok_AuthRequiredBody	Run 'grok login' in a terminal, then refresh this app.	在终端运行 grok login，然后刷新本程序。
+Grok_ResponseMissingConfig	Response is missing billing config	响应缺少 billing config
+Grok_AuthNotFound	Not found: ~/.grok/auth.json	未找到 ~/.grok/auth.json
+Grok_AuthMissingToken	Credentials missing access token (please log in with 'grok login')	凭据缺少 access token（请运行 grok login 登录）
+Menu_Theme	Theme	主题
+Theme_System	Follow system	跟随系统
+Theme_Light	Light	亮色
+Theme_Dark	Dark	暗色
+Action_Move	Move files	移动文件
+Action_UseLocation	Use new location	使用新位置
+Update_Ready	The update is ready. Restart and install now?	更新已准备就绪，是否立即重启并安装？
+Update_Install	Restart and install	重启并安装
+Update_Later	Later	稍后
+Cli_StartFailedFormat	Failed to start {0} CLI: {1}	启动 {0} CLI 失败: {1}
+Cli_TimeoutFormat	{0} CLI timed out	{0} CLI 响应超时
+Cli_FailedFormat	{0} CLI failed (exit {1})	{0} CLI 执行失败 (退出码 {1})
+Claude_CliNotFound	Claude CLI not found (install claude and run /login)	未找到 Claude CLI（请安装 claude 并执行 /login）
+Claude_LimitsUnavailable	Claude CLI reported no subscription limits	Claude CLI 未返回订阅配额
+Codex_CliNotFound	Codex CLI not found (install codex and sign in)	未找到 Codex CLI（请安装 codex 并登录）
+Grok_CliNotFound	Grok CLI not found (install grok and run 'grok login')	未找到 Grok CLI（请安装 grok 并运行 grok login）
+Antigravity_CliNotFound	Antigravity CLI (agy) not found	未找到 Antigravity CLI (agy)
+Antigravity_AuthRequired	Sign in required. Run 'agy' in a terminal to log in.	需要登录，请在终端运行 agy 完成登录
+Antigravity_AuthRequiredTitle	Antigravity login required	需要登录 Antigravity
+Antigravity_AuthRequiredBody	Run 'agy' in a terminal to sign in, then refresh this app.	请在终端运行 'agy' 完成登录，然后刷新本应用。
+Antigravity_ParseEmpty	Could not read quota from agy /usage	未能从 agy /usage 解析出配额数据
+Window_Session	Session	5小时会话
+Window_Weekly	Weekly	每周
+Window_Monthly	Monthly	每月
+Window_MonthlySpend	Monthly spend	月度超额
+Window_MonthlyCreditLimit	Monthly credit limit	月度额度
+Panel_Left	left	剩余
+Panel_ResetsNow	now	即将重置
+Panel_TooltipLeftWithPace	{0}% left · {1}% of the window left	剩余 {0}% · 窗口剩余时间 {1}%
+Panel_TooltipLeftOnly	{0}% left	剩余 {0}%
+Panel_TooltipEvenPaceHint	The line is where even spending would be.	竖线表示按时间匀速消耗时的预期位置。
+Panel_TooltipResets	Resets {0} · in {1}	重置时间 {0} · {1}后
+Panel_PaceAhead	Ahead of pace: spending faster than the window elapses	消耗偏快：快于窗口时间进度
+Panel_PaceOn	On pace with the window	消耗平稳：与窗口时间基本一致
+Panel_PaceUnder	Under pace: headroom left for the rest of the window	余量充足：慢于窗口时间进度

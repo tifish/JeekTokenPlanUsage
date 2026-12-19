@@ -89,6 +89,8 @@ jobs:
           Copy-Item -LiteralPath bin\MCP.md -Destination publish\ -Force
           Copy-Item -LiteralPath bin\Setup.cmd -Destination publish\ -Force
           Copy-Item -LiteralPath bin\dotnet-install.ps1 -Destination publish\ -Force
+          New-Item -ItemType Directory -Path publish\Data -Force | Out-Null
+          Copy-Item -LiteralPath bin\Data\Languages.tab -Destination publish\Data\ -Force
           Get-ChildItem -Path publish -Include *.pdb,*.lib -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
           Compress-Archive -Path publish\* -DestinationPath $env:PACKAGE_FILE -Force
 

@@ -8,12 +8,7 @@
     <ApplicationIcon>Resources\AppIcon.ico</ApplicationIcon>
     <AssemblyName>JeekTokenPlanUsage</AssemblyName>
     <RootNamespace>JeekTokenPlanUsage</RootNamespace>
-    <!-- English is the neutral (default) language; Strings.resx holds English and
-         unsupported UI cultures fall back to it. Chinese ships as the zh-CN satellite. -->
-    <NeutralLanguage>en</NeutralLanguage>
-    <!-- Only zh-CN is a satellite (en lives in the main assembly). Do NOT set this
-         to "en" like the generic template, or the Chinese satellite gets stripped. -->
-    <SatelliteResourceLanguages>zh-CN</SatelliteResourceLanguages>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PlatformTarget>x64</PlatformTarget>
     <CETCompat>false</CETCompat>
@@ -36,11 +31,13 @@
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <PackageReference Include="Jeek.Avalonia.Localization" Version="12.3.0" />
     <PackageReference Include="SkiaSharp" Version="3.119.4" />
   </ItemGroup>
 
   <ItemGroup>
     <AvaloniaResource Include="Resources\AppIcon.ico" />
+    <AdditionalFiles Include="..\bin\Data\Languages.tab" Link="Data\Languages.tab" />
   </ItemGroup>
 
   <ItemGroup>

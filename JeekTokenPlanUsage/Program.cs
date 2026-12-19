@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using JeekTokenPlanUsage.Resources;
 using JeekTools;
 using JeekTools.Update;
 
@@ -66,15 +67,6 @@ internal static class Program
 
     private static void ApplyLanguageOverride()
     {
-        try
-        {
-            string lang = AppSettings.PeekLanguage();
-            var culture = string.IsNullOrEmpty(lang)
-                ? SystemUiCulture
-                : CultureInfo.GetCultureInfo(lang);
-            CultureInfo.DefaultThreadCurrentUICulture = culture;
-            Thread.CurrentThread.CurrentUICulture = culture;
-        }
-        catch (CultureNotFoundException) { }
+        Strings.Initialize(AppSettings.PeekLanguage());
     }
 }

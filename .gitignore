@@ -16,6 +16,8 @@ x86/
 !bin/Setup.cmd
 !bin/dotnet-install.ps1
 !bin/MCP.md
+!bin/Data/
+!bin/Data/Languages.tab
 
 # Publish artifacts
 *.7z
