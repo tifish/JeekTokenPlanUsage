@@ -105,7 +105,20 @@ public sealed partial class TrayApplicationContext
                 string? package = await AutoUpdate.DownloadAsync(_settings.DisableMirrorDownload);
                 if (_disposed) return;
                 if (package is null) throw new InvalidOperationException(AutoUpdate.FailureReason);
-                await ConfirmUpdateInstallAsync(package);
+                if (!manual && _settings.AutoUpdate)
+                {
+                    if (_settingsWindow is not null)
+                    {
+                        SetOperationStatus("postponed", "Settings window is open; update retained for next background check.");
+                        return;
+                    }
+
+                    InstallUpdatePackage(package);
+                }
+                else
+                {
+                    await ConfirmUpdateInstallAsync(package);
+                }
             }
             else if (outcome == UpdateCheckOutcome.Failed)
             {
@@ -137,6 +150,11 @@ public sealed partial class TrayApplicationContext
             SetOperationStatus("postponed", "Update retained for later installation.");
             return;
         }
+        InstallUpdatePackage(package);
+    }
+
+    private void InstallUpdatePackage(string package)
+    {
         SetOperationStatus("installing", "Saving settings and starting the updater.");
         if (!_settings.Save())
             throw new IOException("Could not save settings; update installation cancelled.");
