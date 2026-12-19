@@ -37,9 +37,12 @@ if ($Configuration -eq 'Release') {
     # Only generated outputs: never delete Config, Logs, scripts or other user data.
     foreach ($name in @('Libs', 'runtimes', 'zh-CN', 'JeekTokenPlanUsage.exe',
         'JeekTokenPlanUsage.dll', 'JeekTokenPlanUsage.pdb', 'JeekTokenPlanUsage.deps.json',
-        'JeekTokenPlanUsage.runtimeconfig.json', 'JeekTools.dll', 'JeekTools.pdb')) {
+        'JeekTokenPlanUsage.runtimeconfig.json')) {
         Remove-GeneratedItem (Join-Path $binRoot $name)
     }
+    Get-ChildItem -LiteralPath $binRoot -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'JeekTools*.dll' -or $_.Name -like 'JeekTools*.pdb' } |
+        ForEach-Object { Remove-GeneratedItem $_.FullName }
 }
 
 dotnet build 'JeekTokenPlanUsage\JeekTokenPlanUsage.csproj' --configuration $Configuration
