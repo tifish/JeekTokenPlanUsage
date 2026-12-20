@@ -4,7 +4,7 @@
 
 轻量常驻的 **Windows AI 订阅配额监控托盘工具**：直接复用本机已登录的 CLI / IDE 凭据（无需额外登录），把各家 AI 订阅套餐的实时用量百分比直接画在系统托盘图标和任务栏组件里，一眼掌握余量与重置倒计时。
 
-**下载**：[Windows 一键安装脚本 (install.cmd)](https://cnb.cool/tifish-dev/JeekTokenPlanUsage/-/releases/download/latest/install.cmd) | [Windows 桌面版 (zip)](https://cnb.cool/tifish-dev/JeekTokenPlanUsage/-/releases/download/latest/JeekTokenPlanUsage-win-x64.zip)
+**下载**：[Windows 一键安装 (install.cmd)](https://cnb.cool/tifish-dev/JeekTokenPlanUsage/-/releases/download/latest/install.cmd) | [Windows 便携版 (zip)](https://cnb.cool/tifish-dev/JeekTokenPlanUsage/-/releases/download/latest/JeekTokenPlanUsage-win-x64.zip)
 
 ## 核心特色
 
