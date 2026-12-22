@@ -26,3 +26,5 @@ A lightweight **Windows tray & taskbar monitor for AI subscription plan usage**:
 ## Building from Source
 
 Requires the .NET 10 SDK. Run `Run.cmd` for Debug builds or `Build.cmd` for Release packaging. Provider docs live in [Docs/](Docs/).
+
+License: [Apache-2.0](LICENSE)

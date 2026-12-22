@@ -27,3 +27,5 @@
 ## 开发与参考
 
 需要 .NET 10 SDK，运行 `Run.cmd` 启动 Debug 版，`Build.cmd` 用于 Release 打包。各 Provider 实现说明见 [Docs/](Docs/)，共享库见 [JeekTools.NET](https://github.com/tifish/JeekTools.NET)。
+
+许可证：[Apache-2.0](LICENSE)
