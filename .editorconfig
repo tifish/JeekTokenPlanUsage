@@ -21,8 +21,13 @@ end_of_line = crlf
 charset = utf-8-bom
 end_of_line = crlf
 
-[*.{bat,cmd}]
-# bat 文件必须使用 GBK 编码和 CRLF 换行符，否则会出错和乱码。
+[*.cmd]
+# Windows .cmd 脚本（含 CMD + PowerShell 单文件混合脚本）统一采用 UTF-8 无 BOM + CRLF，CMD 引导段仅含 ASCII。
+charset = utf-8
+end_of_line = crlf
+
+[*.bat]
+# 遗留 .bat 批处理文件使用 GBK 编码和 CRLF 换行符。
 charset = gbk
 end_of_line = crlf
 
