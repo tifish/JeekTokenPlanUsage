@@ -197,7 +197,7 @@ internal static class AppMcpServer
         TrayApplicationContext ctx = Context;
         return target.Trim().ToLowerInvariant() switch
         {
-            "details" => ctx.DetailsWindow,
+            "details" => ctx.DetailsWindow ?? throw new InvalidOperationException("DetailsWindow is not open."),
             "settings" => ctx.ActiveSettingsWindow ?? throw new InvalidOperationException("SettingsWindow is not open."),
             "about" => ctx.ActiveAboutWindow ?? throw new InvalidOperationException("AboutWindow is not open."),
             "confirmation" => ctx.ActiveConfirmationWindow ?? throw new InvalidOperationException("ConfirmationWindow is not open."),

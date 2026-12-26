@@ -159,6 +159,13 @@ internal sealed class TaskbarWidget : IDisposable
     private int _width;
     private int _height;
 
+    private IntPtr _dibDc;
+    private IntPtr _dibBitmap;
+    private IntPtr _dibOldBitmap;
+    private IntPtr _dibBits;
+    private int _dibWidth;
+    private int _dibHeight;
+
     private bool _dragging;
     private bool _dragMoved;
     private int _dragStartCursorX;
@@ -193,7 +200,11 @@ internal sealed class TaskbarWidget : IDisposable
             if (_visible == value) return;
             _visible = value;
             if (value) _repositionTimer.Start();
-            else _repositionTimer.Stop();
+            else
+            {
+                _repositionTimer.Stop();
+                ReleaseCachedDib();
+            }
             RefreshVisual();
         }
     }
@@ -384,9 +395,14 @@ internal sealed class TaskbarWidget : IDisposable
         _width = contentX + totalCells + colGap * (n - 1) + pad;
 
         var info = new SKImageInfo(_width, _height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var bmp = new SKBitmap(info);
-        using (var canvas = new SKCanvas(bmp))
+        if (!EnsureDib(_width, _height))
+            return;
+
+        using (var surface = SKSurface.Create(info, _dibBits, _width * 4))
         {
+            if (surface is null)
+                return;
+            SKCanvas canvas = surface.Canvas;
             canvas.Clear(bgColor);
 
             using (var divPaint = new SKPaint { Color = trackColor, Style = SKPaintStyle.Fill })
@@ -426,7 +442,7 @@ internal sealed class TaskbarWidget : IDisposable
         }
 
         _lastRemainSig = RemainingSignature();
-        PresentBitmap(bmp);
+        PresentCachedDib();
     }
 
     private void DrawCell(
@@ -490,33 +506,88 @@ internal sealed class TaskbarWidget : IDisposable
         }
     }
 
-    private unsafe void PresentBitmap(SKBitmap bmp)
+    private bool EnsureDib(int width, int height)
     {
+        if (_dibDc != IntPtr.Zero && _dibBitmap != IntPtr.Zero && _dibBits != IntPtr.Zero
+            && _dibWidth == width && _dibHeight == height)
+        {
+            return true;
+        }
+
+        ReleaseCachedDib();
+
         IntPtr screenDc = GetDC(IntPtr.Zero);
-        IntPtr memDc = CreateCompatibleDC(screenDc);
-        IntPtr hBitmap = IntPtr.Zero;
-        IntPtr oldBitmap = IntPtr.Zero;
+        if (screenDc == IntPtr.Zero)
+            return false;
+
         try
         {
+            IntPtr memDc = CreateCompatibleDC(screenDc);
+            if (memDc == IntPtr.Zero)
+                return false;
+
             var bmi = new BITMAPINFOHEADER
             {
                 biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
-                biWidth = bmp.Width,
-                biHeight = -bmp.Height,
+                biWidth = width,
+                biHeight = -height,
                 biPlanes = 1,
                 biBitCount = 32,
                 biCompression = 0,
             };
 
-            hBitmap = CreateDIBSection(memDc, ref bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
+            IntPtr hBitmap = CreateDIBSection(memDc, ref bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
             if (hBitmap == IntPtr.Zero || bits == IntPtr.Zero)
-                return;
+            {
+                if (hBitmap != IntPtr.Zero)
+                    DeleteObject(hBitmap);
+                DeleteDC(memDc);
+                return false;
+            }
 
-            long byteCount = (long)bmp.Width * bmp.Height * 4;
-            Buffer.MemoryCopy((void*)bmp.GetPixels(), (void*)bits, byteCount, byteCount);
+            _dibDc = memDc;
+            _dibBitmap = hBitmap;
+            _dibOldBitmap = SelectObject(memDc, hBitmap);
+            _dibBits = bits;
+            _dibWidth = width;
+            _dibHeight = height;
+            return true;
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
 
-            oldBitmap = SelectObject(memDc, hBitmap);
-            var size = new SIZE { cx = bmp.Width, cy = bmp.Height };
+    private void ReleaseCachedDib()
+    {
+        if (_dibDc != IntPtr.Zero && _dibOldBitmap != IntPtr.Zero)
+            SelectObject(_dibDc, _dibOldBitmap);
+        if (_dibBitmap != IntPtr.Zero)
+            DeleteObject(_dibBitmap);
+        if (_dibDc != IntPtr.Zero)
+            DeleteDC(_dibDc);
+
+        _dibDc = IntPtr.Zero;
+        _dibBitmap = IntPtr.Zero;
+        _dibOldBitmap = IntPtr.Zero;
+        _dibBits = IntPtr.Zero;
+        _dibWidth = 0;
+        _dibHeight = 0;
+    }
+
+    private void PresentCachedDib()
+    {
+        if (_dibDc == IntPtr.Zero || _dibWidth <= 0 || _dibHeight <= 0)
+            return;
+
+        IntPtr screenDc = GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero)
+            return;
+
+        try
+        {
+            var size = new SIZE { cx = _dibWidth, cy = _dibHeight };
             var src = new POINT { X = 0, Y = 0 };
             var blend = new BLENDFUNCTION
             {
@@ -525,15 +596,10 @@ internal sealed class TaskbarWidget : IDisposable
                 SourceConstantAlpha = 255,
                 AlphaFormat = AC_SRC_ALPHA,
             };
-            UpdateLayeredWindow(_window.Handle, screenDc, IntPtr.Zero, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
+            UpdateLayeredWindow(_window.Handle, screenDc, IntPtr.Zero, ref size, _dibDc, ref src, 0, ref blend, ULW_ALPHA);
         }
         finally
         {
-            if (oldBitmap != IntPtr.Zero)
-                SelectObject(memDc, oldBitmap);
-            if (hBitmap != IntPtr.Zero)
-                DeleteObject(hBitmap);
-            DeleteDC(memDc);
             ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
@@ -619,6 +685,7 @@ internal sealed class TaskbarWidget : IDisposable
         if (_disposed) return;
         _disposed = true;
         _repositionTimer.Stop();
+        ReleaseCachedDib();
         _window.Dispose();
     }
 }

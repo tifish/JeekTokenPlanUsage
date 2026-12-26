@@ -111,6 +111,8 @@ internal sealed class DetailsWindow : Window
 
     internal IReadOnlyList<ProviderSection> CurrentSections => _sections;
 
+    public event Action? PopupHidden;
+
     public bool WasRecentlyHidden(int withinMs = 250) =>
         (DateTime.UtcNow - _lastHideUtc).TotalMilliseconds < withinMs;
 
@@ -120,15 +122,22 @@ internal sealed class DetailsWindow : Window
             return;
         _lastHideUtc = DateTime.UtcNow;
         Hide();
+        _sectionsHost.Children.Clear();
+        _sections = Array.Empty<ProviderSection>();
+        PopupHidden?.Invoke();
     }
 
     public void NotifyThemeChanged()
     {
+        if (!IsVisible)
+            return;
         RebuildVisuals(DateTimeOffset.UtcNow);
     }
 
     public void UpdateSections(IReadOnlyList<ProviderSection> sections)
     {
+        if (!IsVisible)
+            return;
         _sections = sections;
         RebuildVisuals(DateTimeOffset.UtcNow);
     }
@@ -589,7 +598,7 @@ internal sealed class DetailsWindow : Window
                     _pillText,
                     System.Globalization.CultureInfo.CurrentUICulture,
                     FlowDirection.LeftToRight,
-                    new Typeface("Inter, Segoe UI"),
+                    Typeface.Default,
                     11,
                     new SolidColorBrush(_pal.Foreground));
 

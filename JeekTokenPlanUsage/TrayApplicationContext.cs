@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -98,7 +99,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
     private readonly TrayContextMenu _contextMenu;
     private readonly TrayIcon _anchor;
     private NativeIcon? _anchorIcon;
-    private readonly DetailsWindow _detailsWindow;
+    private DetailsWindow? _detailsWindow;
     private readonly TaskbarWidget _taskbarWidget;
     private readonly SystemChangeListener _systemChangeListener;
     private AboutWindow? _aboutWindow;
@@ -157,13 +158,13 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
     private TrayContextMenu.MenuEntry _settingsItem = null!;
     internal bool IsDarkTheme => SystemTheme.IsDarkTheme;
     internal string CurrentThemeSetting => _settings.Theme;
-    internal DetailsWindow DetailsWindow => _detailsWindow;
+    internal DetailsWindow? DetailsWindow => _detailsWindow;
     internal SettingsWindow? ActiveSettingsWindow => _settingsWindow;
     internal AboutWindow? ActiveAboutWindow => _aboutWindow;
 
     internal IEnumerable<Window> GetTrackedWindows()
     {
-        yield return _detailsWindow;
+        if (_detailsWindow is not null) yield return _detailsWindow;
         if (_settingsWindow is not null) yield return _settingsWindow;
         if (_aboutWindow is not null) yield return _aboutWindow;
         if (_confirmationWindow is not null) yield return _confirmationWindow;
@@ -182,6 +183,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
 
     private readonly UiTimer _updateTimer;
     private readonly UiTimer _settingsReloadTimer;
+    private readonly UiTimer _memoryTrimTimer;
     private FileSystemWatcher? _settingsWatcher;
     private int _settingsReloadCount;
     private bool _updateInProgress;
@@ -264,10 +266,11 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
             LeftClick = onLeftClick,
         };
 
-        _detailsWindow = new DetailsWindow();
-
         _taskbarWidget = new TaskbarWidget(
             onRightClick, onLeftClick, OnWidgetOffsetChanged, _settings.TaskbarWidgetOffset);
+
+        _memoryTrimTimer = new UiTimer { Interval = 2_000 };
+        _memoryTrimTimer.Tick += (_, _) => RunIdleMemoryTrim();
 
         _systemChangeListener = new SystemChangeListener(
             OnSystemThemeChanged,
@@ -370,7 +373,11 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
             BuildSettingsSnapshot(),
             result => _ = ApplySettingsAsync(result),
             initialPage);
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Closed += (_, _) =>
+        {
+            _settingsWindow = null;
+            ScheduleMemoryTrim();
+        };
         WindowActivation.ShowAndActivate(_settingsWindow, anchorPoint);
     }
 
@@ -706,7 +713,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
         if (_disposed)
             return;
         SystemTheme.Apply(_settings.Theme);
-        _detailsWindow.NotifyThemeChanged();
+        _detailsWindow?.NotifyThemeChanged();
         _settingsWindow?.NotifyThemeChanged();
         _taskbarWidget.NotifyThemeChanged();
     }
@@ -1231,12 +1238,12 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
                 break;
 
             case "hide_details":
-                _detailsWindow.HidePopup();
+                _detailsWindow?.HidePopup();
                 message = "Details popup hidden.";
                 break;
 
             case "toggle_details":
-                if (_detailsWindow.IsVisible)
+                if (_detailsWindow is { IsVisible: true })
                 {
                     _detailsWindow.HidePopup();
                     message = "Details popup hidden.";
@@ -1280,7 +1287,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
 
     private McpUiState BuildMcpUiState() => new(
         DateTimeOffset.UtcNow,
-        _detailsWindow.IsVisible,
+        _detailsWindow is { IsVisible: true },
         _settingsWindow is { IsVisible: true },
         _anchor.Visible,
         Log.FilePath,
@@ -1476,12 +1483,40 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
         SwitchStorageMode(mode, request.CustomRoot);
     }
 
+    private DetailsWindow GetOrCreateDetailsWindow()
+    {
+        if (_detailsWindow is null)
+        {
+            _detailsWindow = new DetailsWindow();
+            _detailsWindow.PopupHidden += ScheduleMemoryTrim;
+        }
+        return _detailsWindow;
+    }
+
+    private void ScheduleMemoryTrim()
+    {
+        if (_disposed)
+            return;
+        _memoryTrimTimer.Stop();
+        _memoryTrimTimer.Start();
+    }
+
+    private void RunIdleMemoryTrim()
+    {
+        _memoryTrimTimer.Stop();
+        if (_disposed || GetTrackedWindows().Any(static w => w.IsVisible))
+            return;
+
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+    }
+
     private void ShowDetailsForMcp()
     {
         IReadOnlyList<DetailsWindow.ProviderSection> sections = BuildDetailsSections();
         if (sections.Count == 0)
             throw new InvalidOperationException("No providers are visible.");
-        _detailsWindow.ShowAt(CurrentCursorPoint(), sections);
+        GetOrCreateDetailsWindow().ShowAt(CurrentCursorPoint(), sections);
     }
 
     private void ShowAboutForMcp() => ShowAboutDialog();
@@ -1497,7 +1532,11 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
         }
 
         _aboutWindow = new AboutWindow();
-        _aboutWindow.Closed += (_, _) => _aboutWindow = null;
+        _aboutWindow.Closed += (_, _) =>
+        {
+            _aboutWindow = null;
+            ScheduleMemoryTrim();
+        };
         WindowActivation.ShowAndActivate(_aboutWindow, CurrentCursorPoint());
     }
 
@@ -2084,19 +2123,19 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
     {
         if (_disposed)
             return;
-        if (_detailsWindow.IsVisible)
+        if (_detailsWindow is { IsVisible: true })
         {
             _detailsWindow.HidePopup();
             return;
         }
-        if (_detailsWindow.WasRecentlyHidden())
+        if (_detailsWindow is not null && _detailsWindow.WasRecentlyHidden())
             return;
 
         IReadOnlyList<DetailsWindow.ProviderSection> sections = BuildDetailsSections();
         if (sections.Count == 0)
             return;
 
-        _detailsWindow.ShowAt(CurrentCursorPoint(), sections);
+        GetOrCreateDetailsWindow().ShowAt(CurrentCursorPoint(), sections);
         bool forceClaude = _settings.ShowClaude && IsSnapshotMissing(_claudeSnap);
         bool forceCodex = _settings.ShowCodex && IsSnapshotMissing(_codexSnap);
         bool forceAntigravity = _settings.ShowAntigravity && IsSnapshotMissing(_antigravitySnap);
@@ -2109,7 +2148,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
 
     private void RefreshDetailsIfVisible()
     {
-        if (_detailsWindow.IsVisible)
+        if (_detailsWindow is { IsVisible: true })
             _detailsWindow.UpdateSections(BuildDetailsSections());
         UpdateWidget();
     }
@@ -2245,6 +2284,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
             _grokTimer.Dispose();
             _updateTimer.Dispose();
             _settingsReloadTimer.Dispose();
+            _memoryTrimTimer.Dispose();
             _settingsWatcher?.Dispose();
             _claudeIcons.Dispose();
             _codexIcons.Dispose();
@@ -2256,7 +2296,7 @@ public sealed partial class TrayApplicationContext : IDisposable, IMcpUsageSourc
             _confirmationWindow?.Close();
             _settingsWindow?.Close();
             _aboutWindow?.Close();
-            _detailsWindow.Close();
+            _detailsWindow?.Close();
             _contextMenu.Close();
             _taskbarWidget.Dispose();
             _systemChangeListener.Dispose();
