@@ -470,7 +470,7 @@ internal sealed class TaskbarWidget : IDisposable
         float baseline = y + (rowH - (fm.Descent + fm.Ascent)) / 2f;
 
         using (var labelPaint = new SKPaint { IsAntialias = true, Color = ToSk(cell.LabelColor) })
-            canvas.DrawText(cell.Label, x, baseline, font, labelPaint);
+            canvas.DrawText(cell.Label, x, baseline, SKTextAlign.Left, font, labelPaint);
 
         int bx = x + labelW + labelGap;
         int by = y + (rowH - barH) / 2;
@@ -492,7 +492,7 @@ internal sealed class TaskbarWidget : IDisposable
             : cell.Percent is double p && p <= 20 ? warnColor
             : textColor;
         using (var pctPaint = new SKPaint { IsAntialias = true, Color = pctColor })
-            canvas.DrawText(pctStr, px, baseline, boldFont, pctPaint);
+            canvas.DrawText(pctStr, px, baseline, SKTextAlign.Left, boldFont, pctPaint);
 
         if (remainW > 0)
         {
@@ -501,7 +501,7 @@ internal sealed class TaskbarWidget : IDisposable
             {
                 int rx = px + pctW + Sc(PctRemainGap);
                 using var remPaint = new SKPaint { IsAntialias = true, Color = mutedColor };
-                canvas.DrawText(rem, rx, baseline, font, remPaint);
+                canvas.DrawText(rem, rx, baseline, SKTextAlign.Left, font, remPaint);
             }
         }
     }
